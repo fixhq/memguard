@@ -43,7 +43,7 @@ API is experimental and may have unstable changes. You should pin a version. [[m
   - On illumos, a global core file enabled with `coreadm` is not documented as covered.
   - On Windows, crash dumps configured by system policy are not stopped.
 - **Debuggers and other processes of the same user** can read the process's memory unless `memguard.DisableTracing()` is called. It is opt-in because it also stops a developer attaching a debugger, and it is not available on every platform; see its documentation.
-- **Enclaves.** An `Enclave` holds ciphertext on the ordinary Go heap. That memory is not locked, so the ciphertext can be written to swap, and `Wipe` overwrites only the copy in memory. The key that decrypts it lives in locked memory and is destroyed by `Purge`.
+- **Enclaves.** An `Enclave` holds ciphertext on the ordinary Go heap. That memory is not locked, so the ciphertext can be written to swap, and `Wipe` overwrites only the copy in memory. The key that decrypts it lives in locked memory. `Purge` destroys that key and wipes every enclave sealed before it.
 - **Strings.** `LockedBuffer.String()` copies the data into a Go string, which cannot be wiped.
 - **No finalizers.** A `LockedBuffer` that is dropped without `Destroy` stays locked and mapped for the life of the process.
 - **Locked-memory allowance.** Every `LockedBuffer` uses part of the amount of memory the kernel lets the process lock. When that runs out, memguard purges the session and panics.
@@ -63,7 +63,7 @@ Code written for awnumar/memguard may see these changes in behavior:
 
 And these additions:
 
-- `Enclave.Wipe` overwrites an enclave's ciphertext so it can no longer be opened, and `Enclave.IsWiped` reports whether that has happened.
+- `Enclave.Wipe` overwrites an enclave's ciphertext so it can no longer be opened, and `Enclave.IsWiped` reports whether that has happened. `Purge` and `SafeExit` wipe every enclave as well; opening one after a purge returns `core.ErrEnclaveExpired` where it used to return `core.ErrDecryptionFailed`.
 - `DisableTracing` is the opt-in call described under Limits.
 - `core.Buffer.Modify` writes to a buffer under its lock, after checking that it is alive and mutable.
 

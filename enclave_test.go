@@ -67,10 +67,10 @@ func TestOpen(t *testing.T) {
 	if !bytes.Equal(b.Bytes(), []byte("yellow submarine")) {
 		t.Error("data does not match")
 	}
-	Purge() // reset the session
+	Purge() // reset the session, which wipes the enclave
 	b, err = e.Open()
-	if err != core.ErrDecryptionFailed {
-		t.Error("expected decryption error; got", err)
+	if err != core.ErrEnclaveExpired {
+		t.Error("expected ErrEnclaveExpired; got", err)
 	}
 	if b != nil {
 		t.Error("buffer should be nil")
@@ -204,17 +204,22 @@ func TestEnclaveIsWiped(t *testing.T) {
 		t.Error("the nil enclave returned for empty input reports that it is not wiped")
 	}
 
-	// Purge changes the session key but does not wipe an enclave's ciphertext:
-	// the enclave can no longer be opened, yet it is not wiped.
-	kept := NewEnclave([]byte("yellow submarine"))
+	// Purge wipes every enclave sealed before it, as well as replacing the key.
+	purged := NewEnclave([]byte("yellow submarine"))
 	Purge()
-	if kept.IsWiped() {
-		t.Error("an enclave reports that it is wiped after Purge")
+	if !purged.IsWiped() {
+		t.Error("an enclave reports that it is not wiped after Purge")
 	}
-	if _, err := kept.Open(); err != core.ErrDecryptionFailed {
-		t.Errorf("Open after Purge = %v, want ErrDecryptionFailed", err)
+	if _, err := purged.Open(); err != core.ErrEnclaveExpired {
+		t.Errorf("Open after Purge = %v, want ErrEnclaveExpired", err)
 	}
-	kept.Wipe()
+
+	// An enclave sealed after the purge is not affected by it.
+	fresh := NewEnclave([]byte("yellow submarine"))
+	if fresh.IsWiped() {
+		t.Error("an enclave sealed after Purge reports that it is wiped")
+	}
+	fresh.Wipe()
 }
 
 // TestEnclaveIsWipedConcurrent checks that IsWiped is safe to call while other

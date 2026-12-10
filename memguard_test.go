@@ -37,8 +37,9 @@ func TestPurge(t *testing.T) {
 	if buf.IsAlive() {
 		t.Error("buffer not destroyed")
 	}
+	// Purge wipes every enclave sealed before it, so the key cannot be opened.
 	buf, err = key.Open()
-	if err != core.ErrDecryptionFailed {
+	if err != core.ErrEnclaveExpired {
 		if buf != nil {
 			t.Error(buf.Bytes(), err)
 		} else {

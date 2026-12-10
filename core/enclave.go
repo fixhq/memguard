@@ -2,7 +2,9 @@ package core
 
 import (
 	"errors"
+	"runtime"
 	"sync"
+	"weak"
 )
 
 var (
@@ -32,6 +34,55 @@ func getKey() *Coffer {
 
 	return key
 }
+
+// enclaves is the set of Enclaves that have been sealed and not yet collected,
+// kept so that Purge can wipe them. The entries are weak pointers: an entry
+// here must not keep its Enclave alive, or every Enclave ever sealed would stay
+// in memory for the life of the process. An entry is dropped when the garbage
+// collector frees its Enclave.
+var (
+	enclavesMu sync.Mutex
+	enclaves   = map[weak.Pointer[Enclave]]struct{}{}
+)
+
+// trackEnclave adds e to the set that Purge wipes.
+func trackEnclave(e *Enclave) {
+	ref := weak.Make(e)
+
+	enclavesMu.Lock()
+	enclaves[ref] = struct{}{}
+	enclavesMu.Unlock()
+
+	runtime.AddCleanup(e, forgetEnclave, ref)
+}
+
+// forgetEnclave drops the entry for an Enclave that has been collected.
+func forgetEnclave(ref weak.Pointer[Enclave]) {
+	enclavesMu.Lock()
+	delete(enclaves, ref)
+	enclavesMu.Unlock()
+}
+
+// takeEnclaves empties the set and returns the Enclaves in it that are still
+// alive. It takes no Enclave's lock, so it is safe to call with the key mutex
+// held.
+func takeEnclaves() []*Enclave {
+	enclavesMu.Lock()
+	defer enclavesMu.Unlock()
+
+	live := make([]*Enclave, 0, len(enclaves))
+	for ref := range enclaves {
+		if e := ref.Value(); e != nil {
+			live = append(live, e)
+		}
+	}
+	clear(enclaves)
+	return live
+}
+
+// errInvalidCiphertext is returned by Open for an Enclave whose ciphertext is
+// too short to hold any data. NewEnclave never produces one.
+var errInvalidCiphertext = errors.New("<memguard::core> ciphertext has invalid length")
 
 // ErrNullEnclave is returned when attempting to construct an enclave of size less than one.
 var ErrNullEnclave = errors.New("<memguard::core::ErrNullEnclave> enclave size must be greater than zero")
@@ -86,6 +137,9 @@ func NewEnclave(buf []byte) (*Enclave, error) {
 	// Wipe the given buffer.
 	Wipe(buf)
 
+	// From now on a Purge wipes this Enclave.
+	trackEnclave(e)
+
 	return e, nil
 }
 
@@ -136,34 +190,50 @@ func Open(e *Enclave) (*Buffer, error) {
 		return nil, ErrEnclaveExpired
 	}
 
+	// Nothing from here to the end of the function may panic. It holds this
+	// Enclave's lock, and a panic purges the session, which wipes every
+	// Enclave and needs that lock. Failures are returned, and the caller
+	// panics once it holds no lock.
+
 	// Allocate a secure Buffer to hold the decrypted data.
-	b, err := NewBuffer(len(e.ciphertext) - Overhead)
+	b, err := newBuffer(len(e.ciphertext) - Overhead)
 	if err != nil {
-		Panic("<memguard:core> ciphertext has invalid length") // ciphertext has invalid length
+		if errors.Is(err, ErrNullBuffer) {
+			return nil, errInvalidCiphertext
+		}
+		return nil, err
+	}
+
+	// giveUp destroys the Buffer and returns the error that made it useless.
+	// If the Buffer cannot be destroyed, that is the more serious problem and
+	// is returned instead.
+	giveUp := func(cause error) (*Buffer, error) {
+		if err := b.discard(); err != nil {
+			return nil, err
+		}
+		return nil, cause
 	}
 
 	// Grab a view of the key.
 	sessionKey, err := getOrCreateKey()
 	if err != nil {
-		b.Destroy()
-		return nil, err
+		return giveUp(err)
 	}
 	k, err := sessionKey.View()
 	if err != nil {
-		b.Destroy()
-		return nil, err
+		return giveUp(err)
 	}
 
 	// Decrypt the enclave into the buffer we created.
 	_, err = Decrypt(e.ciphertext, k.Data(), b.Data())
-	if err != nil {
-		k.Destroy()
-		b.Destroy()
-		return nil, err
-	}
 
-	// Destroy our copy of the key.
-	k.Destroy()
+	// Destroy our copy of the key, whether or not the decryption worked.
+	if discardErr := k.discard(); err == nil {
+		err = discardErr
+	}
+	if err != nil {
+		return giveUp(err)
+	}
 
 	// Return the contents of the Enclave inside a Buffer.
 	return b, nil

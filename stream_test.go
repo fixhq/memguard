@@ -131,8 +131,8 @@ func TestStreamReadWrite(t *testing.T) {
 	// Test reading after purging the session
 	ScrambleBytes(data)
 	write(t, s, data)
-	Purge()
-	read(t, s, nil, core.ErrDecryptionFailed)
+	Purge() // wipes the enclaves a stream holds
+	read(t, s, nil, core.ErrEnclaveExpired)
 }
 
 func TestStreamingSanity(t *testing.T) {

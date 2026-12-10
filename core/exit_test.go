@@ -16,6 +16,12 @@ func TestPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Keep hold of the ciphertext so the wipe can be observed afterwards.
+	ciphertext := enclave.ciphertext
+	if bytes.Equal(ciphertext, make([]byte, len(ciphertext))) {
+		t.Fatal("ciphertext is zero before the purge")
+	}
+
 	oldKey, err := getOrCreateKey()
 	if err != nil {
 		t.Fatal(err)
@@ -56,10 +62,30 @@ func TestPurge(t *testing.T) {
 		t.Error("current key is destroyed")
 	}
 
-	// Verify that the key changed by decrypting the Enclave.
-	if _, err := Open(enclave); err != ErrDecryptionFailed {
-		t.Error("expected decryption failed; got", err)
+	// Verify that the Enclave was wiped: its ciphertext is zeroed in place and
+	// released, and it can no longer be opened.
+	if !bytes.Equal(ciphertext, make([]byte, len(ciphertext))) {
+		t.Error("the Enclave's ciphertext was not zeroed")
 	}
+	if !EnclaveWiped(enclave) {
+		t.Error("the Enclave is not wiped")
+	}
+	if _, err := Open(enclave); err != ErrEnclaveExpired {
+		t.Error("expected ErrEnclaveExpired; got", err)
+	}
+
+	// Verify that the key changed: an Enclave sealed now opens, with a session
+	// key that is not the old one.
+	after, err := NewEnclave([]byte("yellow submarine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opened, err := Open(after)
+	if err != nil {
+		t.Fatal("an Enclave sealed after Purge could not be opened:", err)
+	}
+	opened.Destroy()
+	WipeEnclave(after)
 
 	// Create a buffer with invalid canary.
 	b, err := NewBuffer(32)

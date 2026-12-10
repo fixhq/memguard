@@ -10,12 +10,15 @@ import (
 /*
 Purge wipes all sensitive data and keys before reinitializing the session with a fresh encryption key and secure values. Subsequent library operations will use these fresh values and the old data is assumed to be practically unrecoverable.
 
+Every Buffer is destroyed, the session key is destroyed, and every Enclave sealed before the call is wiped: opening one afterwards returns ErrEnclaveExpired. An Enclave that another goroutine is in the middle of sealing while Purge runs may escape the wipe. It still cannot be opened, because the key it was sealed with is gone.
+
 The creation of new Enclave objects should wait for this function to return since subsequent Enclave objects will use the newly created key.
 
 This function should be called before the program terminates, or else the provided Exit or Panic functions should be used to terminate.
 */
 func Purge() {
 	var opErr error
+	var sealed []*Enclave
 
 	func() {
 		// Halt the re-key cycle and prevent new enclaves or keys being created.
@@ -35,6 +38,13 @@ func Purge() {
 			key.Lock()
 			defer key.Unlock()
 		}
+
+		// Take the Enclaves sealed so far. This happens while the key mutex is
+		// held, so an Enclave sealed with the next session key cannot be among
+		// them. They are wiped below, after the mutex is released: wiping takes
+		// each Enclave's lock, and Open holds that lock while it waits for the
+		// key mutex.
+		sealed = takeEnclaves()
 
 		// Get a snapshot of existing Buffers.
 		snapshot := buffers.flush()
@@ -64,6 +74,12 @@ func Purge() {
 		}
 	}()
 
+	// Wipe the ciphertext of every Enclave sealed before the purge. The key
+	// that could decrypt them is already gone; this removes what it protected.
+	for _, e := range sealed {
+		WipeEnclave(e)
+	}
+
 	// If we encountered an error, panic.
 	if opErr != nil {
 		panic(opErr)
@@ -85,6 +101,11 @@ func Exit(c int) {
 	// Destroy them, performing the usual sanity checks.
 	for _, b := range snapshot {
 		b.Destroy()
+	}
+
+	// Wipe the ciphertext of every Enclave as well.
+	for _, e := range takeEnclaves() {
+		WipeEnclave(e)
 	}
 
 	// Exit with the specified exit code.

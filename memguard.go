@@ -51,7 +51,9 @@ func WipeBytes(buf []byte) {
 }
 
 /*
-Purge resets the session key to a fresh value and destroys all existing LockedBuffers. Existing Enclave objects will no longer be decryptable.
+Purge resets the session key to a fresh value, destroys all existing LockedBuffers, and wipes all existing Enclaves. An Enclave sealed before the call can no longer be opened: Open returns core.ErrEnclaveExpired.
+
+Do not call Purge while other goroutines are still creating or using LockedBuffers and Enclaves. It frees their memory underneath them.
 */
 func Purge() {
 	core.Purge()

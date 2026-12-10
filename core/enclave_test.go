@@ -2,7 +2,9 @@ package core
 
 import (
 	"bytes"
+	"runtime"
 	"testing"
+	"time"
 )
 
 func TestNewEnclave(t *testing.T) {
@@ -201,5 +203,134 @@ func TestOpenNilEnclave(t *testing.T) {
 	}
 	if got := EnclaveSize(nil); got != 0 {
 		t.Errorf("EnclaveSize(nil) = %d, want 0", got)
+	}
+}
+
+// trackedEnclaves returns how many Enclaves are in the set that Purge wipes.
+func trackedEnclaves() int {
+	enclavesMu.Lock()
+	defer enclavesMu.Unlock()
+	return len(enclaves)
+}
+
+// TestPurgeWipesEnclaves checks that Purge wipes every Enclave sealed before
+// it, zeroing the ciphertext in place, and leaves alone one sealed afterwards.
+func TestPurgeWipesEnclaves(t *testing.T) {
+	const count = 5
+	sealed := make([]*Enclave, count)
+	ciphertexts := make([][]byte, count)
+	for i := range sealed {
+		e, err := NewEnclave([]byte("yellow submarine"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed[i] = e
+		// Keep hold of the backing array so the wipe can be observed.
+		ciphertexts[i] = e.ciphertext
+	}
+
+	// One wiped by hand before the purge must not trouble it.
+	WipeEnclave(sealed[0])
+
+	Purge()
+
+	for i, e := range sealed {
+		if !EnclaveWiped(e) {
+			t.Errorf("enclave %d is not wiped after Purge", i)
+		}
+		if !bytes.Equal(ciphertexts[i], make([]byte, len(ciphertexts[i]))) {
+			t.Errorf("enclave %d: ciphertext was not zeroed in place", i)
+		}
+		if _, err := Open(e); err != ErrEnclaveExpired {
+			t.Errorf("enclave %d: Open after Purge = %v, want ErrEnclaveExpired", i, err)
+		}
+	}
+	if got := trackedEnclaves(); got != 0 {
+		t.Errorf("%d enclaves are still tracked after Purge, want 0", got)
+	}
+
+	after, err := NewEnclave([]byte("yellow submarine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(after)
+	if err != nil {
+		t.Fatalf("an Enclave sealed after Purge could not be opened: %v", err)
+	}
+	if !bytes.Equal(b.Data(), []byte("yellow submarine")) {
+		t.Error("an Enclave sealed after Purge opened to the wrong data")
+	}
+	b.Destroy()
+
+	// A second purge wipes that one too.
+	Purge()
+	if !EnclaveWiped(after) {
+		t.Error("the later Enclave is not wiped after a second Purge")
+	}
+}
+
+// TestEnclaveTrackingDoesNotKeepEnclavesAlive checks that the set Purge works
+// from holds its Enclaves weakly: once the program drops its last reference,
+// the garbage collector frees the Enclave and its entry goes with it. A set of
+// ordinary pointers would grow for the life of the process.
+func TestEnclaveTrackingDoesNotKeepEnclavesAlive(t *testing.T) {
+	Purge() // start from an empty set
+	if got := trackedEnclaves(); got != 0 {
+		t.Fatalf("%d enclaves are tracked after Purge, want 0", got)
+	}
+
+	const count = 200
+	func() {
+		for range count {
+			if _, err := NewEnclave([]byte("yellow submarine")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}()
+	if got := trackedEnclaves(); got == 0 {
+		t.Fatal("no enclaves are tracked after sealing some")
+	}
+
+	// Entries are dropped by cleanups that run after a collection, on another
+	// goroutine, so give them a little time.
+	deadline := time.Now().Add(10 * time.Second)
+	for trackedEnclaves() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d unreachable enclaves are still tracked after 10 seconds of collections", trackedEnclaves(), count)
+		}
+		runtime.GC()
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// One that is still referenced must stay tracked through a collection.
+	held, err := NewEnclave([]byte("yellow submarine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.GC()
+	runtime.GC()
+	if got := trackedEnclaves(); got != 1 {
+		t.Errorf("%d enclaves are tracked while one is still referenced, want 1", got)
+	}
+	Purge()
+	if !EnclaveWiped(held) {
+		t.Error("the referenced Enclave was not wiped by Purge")
+	}
+}
+
+// TestOpenInvalidCiphertext checks that an Enclave whose ciphertext is too
+// short to hold any data is refused with an error and without a panic. Open
+// holds the Enclave's lock, and a panic there would purge the session, which
+// needs that lock.
+func TestOpenInvalidCiphertext(t *testing.T) {
+	for _, length := range []int{0, 1, Overhead - 1, Overhead} {
+		e := &Enclave{ciphertext: make([]byte, length)}
+		b, err := Open(e)
+		if err != errInvalidCiphertext {
+			t.Errorf("ciphertext of %d bytes: Open error = %v, want errInvalidCiphertext", length, err)
+		}
+		if b != nil {
+			t.Errorf("ciphertext of %d bytes: Open returned a buffer", length)
+		}
 	}
 }
