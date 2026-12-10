@@ -50,6 +50,15 @@ API is experimental and may have unstable changes. You should pin a version. [[m
 
 The platform details (which systems keep buffers out of core dumps, what a forked child sees, which have been run and which are only compiled) are in [memcall's README](https://github.com/fixhq/memcall#platforms).
 
+## Background goroutines
+
+memguard runs two kinds of goroutine in the background. A program that checks for leaked goroutines in its tests needs to tell its checker to expect them, by these names:
+
+- `github.com/fixhq/memguard/core.(*Coffer).rekeyLoop`: one for the session key, from the first `Enclave` operation until `Purge` or `SafeExit`. A new one starts with the next session key.
+- `github.com/fixhq/memguard.(*catcher).wait`: one per `CatchSignal` or `CatchInterrupt` call, until a later call replaces it.
+
+These are named methods so that the names stay the same when the code around them changes. They were function literals before, with names such as `core.NewCoffer.func1`; a checker configured with that name needs the new one.
+
 ## Differences from upstream
 
 Code written for awnumar/memguard may see these changes in behavior:

@@ -62,23 +62,33 @@ func newCoffer() (*Coffer, error) {
 		return release(err)
 	}
 
-	go func(s *Coffer) {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-s.done:
-				return
-			case <-ticker.C:
-				if err := s.Rekey(); err != nil {
-					return
-				}
-			}
-		}
-	}(s)
+	go s.rekeyLoop()
 
 	return s, nil
+}
+
+// rekeyLoop re-keys the Coffer at a fixed interval until the Coffer is
+// destroyed. It runs on its own goroutine for the life of the Coffer.
+//
+// It is a named method, and not a function literal, so that the goroutine has
+// a name that does not change when the code around it does:
+// "github.com/fixhq/memguard/core.(*Coffer).rekeyLoop". Programs that check for
+// leaked goroutines have to tell their checker to expect this one, and they do
+// it by that name. TestRekeyGoroutineName fails if it changes.
+func (s *Coffer) rekeyLoop() {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-ticker.C:
+			if err := s.Rekey(); err != nil {
+				return
+			}
+		}
+	}
 }
 
 // Init is used to reset the value stored inside a Coffer to a new random 32 byte value, overwriting the old.

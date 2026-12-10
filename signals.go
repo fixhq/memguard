@@ -56,14 +56,7 @@ func CatchSignal(f func(os.Signal), signals ...os.Signal) {
 		signals: make(chan os.Signal, 4),
 		retired: make(chan struct{}),
 	}
-	go func() {
-		select {
-		case caught := <-next.signals:
-			f(caught)
-			core.Exit(1)
-		case <-next.retired:
-		}
-	}()
+	go next.wait(f)
 
 	catcherMu.Lock()
 	defer catcherMu.Unlock()
@@ -82,6 +75,23 @@ func CatchSignal(f func(os.Signal), signals ...os.Signal) {
 		close(current.retired)
 	}
 	current = next
+}
+
+// wait blocks until one of the catcher's signals arrives or a later call to
+// CatchSignal retires it. On a signal it runs f, wipes the session and ends the
+// process.
+//
+// It is a named method, and not a function literal, so that the goroutine has
+// a name that does not change when the code around it does:
+// "github.com/fixhq/memguard.(*catcher).wait". Programs that check for leaked
+// goroutines tell their checker to expect it by that name.
+func (c *catcher) wait(f func(os.Signal)) {
+	select {
+	case caught := <-c.signals:
+		f(caught)
+		core.Exit(1)
+	case <-c.retired:
+	}
 }
 
 /*

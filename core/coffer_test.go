@@ -3,6 +3,8 @@ package core
 import (
 	"bytes"
 	"math/rand/v2"
+	"runtime/pprof"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -237,4 +239,37 @@ func TestCofferConcurrent(t *testing.T) {
 	}
 
 	wg.Wait()
+}
+
+// TestRekeyGoroutineName pins the name of the goroutine every Coffer runs.
+// Programs that check for leaked goroutines list it by name, so renaming the
+// method, or turning it back into a function literal, breaks their tests. If
+// this fails, the README's "Background goroutines" section and those programs
+// need the new name.
+func TestRekeyGoroutineName(t *testing.T) {
+	const want = "github.com/fixhq/memguard/core.(*Coffer).rekeyLoop"
+
+	s := NewCoffer()
+	defer func() {
+		if err := s.Destroy(); err != nil {
+			t.Error(err)
+		}
+	}()
+
+	// The goroutine has been created but may not have run yet, and it shows up
+	// under its name only once it is waiting in its loop. Give it a moment.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var profile strings.Builder
+		if err := pprof.Lookup("goroutine").WriteTo(&profile, 1); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(profile.String(), want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no goroutine named %q appeared within 5 seconds\n%s", want, profile.String())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
