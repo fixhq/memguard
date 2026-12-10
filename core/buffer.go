@@ -21,6 +21,9 @@ var ErrBufferExpired = errors.New("<memguard::core::ErrBufferExpired> buffer has
 // ErrBufferImmutable is returned when attempting to write to an immutable buffer.
 var ErrBufferImmutable = errors.New("<memguard::core::ErrBufferImmutable> buffer is immutable; melt it before writing")
 
+// ErrInvalidOffset is returned when attempting to write to a buffer at an offset that is negative or past the end of its data.
+var ErrInvalidOffset = errors.New("<memguard::core::ErrInvalidOffset> offset is outside the buffer's data")
+
 /*
 Buffer is a structure that holds raw sensitive data.
 
@@ -200,6 +203,38 @@ func (b *Buffer) scramble() error {
 		return ErrBufferImmutable
 	}
 	return Scramble(b.Data())
+}
+
+/*
+Modify calls write with the Buffer's data from offset onward, holding the write lock while it runs. write must stay inside the slice it is given. An offset equal to the length of the data is allowed and gives write an empty slice.
+
+Modify does nothing, and does not call write, if the Buffer has been destroyed.
+
+If the Buffer is immutable, or offset lies outside the data, the session is purged and Modify panics with ErrBufferImmutable or ErrInvalidOffset. Writing to an immutable Buffer's memory directly ends the process with a fault that cannot be recovered and wipes nothing first; going through Modify turns the same mistake into an ordinary panic after everything has been wiped.
+*/
+func (b *Buffer) Modify(offset int, write func(dst []byte)) {
+	// The panic comes after modify has released the lock. Panic purges the session, and the purge takes this Buffer's lock.
+	if err := b.modify(offset, write); err != nil {
+		Panic(err)
+	}
+}
+
+func (b *Buffer) modify(offset int, write func(dst []byte)) error {
+	b.Lock()
+	defer b.Unlock()
+
+	if !b.alive {
+		return nil
+	}
+	if !b.mutable {
+		return ErrBufferImmutable
+	}
+	if offset < 0 || offset > len(b.data) {
+		return ErrInvalidOffset
+	}
+
+	write(b.data[offset:])
+	return nil
 }
 
 /*

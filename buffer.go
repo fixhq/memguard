@@ -264,6 +264,8 @@ func (b *LockedBuffer) Seal() *Enclave {
 
 /*
 Copy performs a time-constant copy into a LockedBuffer. Move is preferred if the source is not also a LockedBuffer or if the source is no longer needed.
+
+The LockedBuffer must be mutable; see CopyAt.
 */
 func (b *LockedBuffer) Copy(src []byte) {
 	b.CopyAt(0, src)
@@ -271,20 +273,19 @@ func (b *LockedBuffer) Copy(src []byte) {
 
 /*
 CopyAt performs a time-constant copy into a LockedBuffer at an offset. Move is preferred if the source is not also a LockedBuffer or if the source is no longer needed.
+
+The LockedBuffer must be mutable and the offset must lie within its data. Otherwise the session is purged and CopyAt panics, with core.ErrBufferImmutable or core.ErrInvalidOffset. Nothing happens if the LockedBuffer has been destroyed.
 */
 func (b *LockedBuffer) CopyAt(offset int, src []byte) {
-	if !b.IsAlive() {
-		return
-	}
-
-	b.Lock()
-	defer b.Unlock()
-
-	core.Copy(b.Bytes()[offset:], src)
+	b.Modify(offset, func(dst []byte) {
+		core.Copy(dst, src)
+	})
 }
 
 /*
 Move performs a time-constant move into a LockedBuffer. The source is wiped after the bytes are copied.
+
+The LockedBuffer must be mutable; see MoveAt.
 */
 func (b *LockedBuffer) Move(src []byte) {
 	b.MoveAt(0, src)
@@ -292,16 +293,13 @@ func (b *LockedBuffer) Move(src []byte) {
 
 /*
 MoveAt performs a time-constant move into a LockedBuffer at an offset. The source is wiped after the bytes are copied.
+
+The LockedBuffer must be mutable and the offset must lie within its data. Otherwise the session is purged and MoveAt panics, with core.ErrBufferImmutable or core.ErrInvalidOffset. Nothing happens, and the source is not wiped, if the LockedBuffer has been destroyed.
 */
 func (b *LockedBuffer) MoveAt(offset int, src []byte) {
-	if !b.IsAlive() {
-		return
-	}
-
-	b.Lock()
-	defer b.Unlock()
-
-	core.Move(b.Bytes()[offset:], src)
+	b.Modify(offset, func(dst []byte) {
+		core.Move(dst, src)
+	})
 }
 
 /*
@@ -316,17 +314,12 @@ func (b *LockedBuffer) Scramble() {
 }
 
 /*
-Wipe attempts to overwrite the data with zeros.
+Wipe overwrites the data with zeros.
+
+The LockedBuffer must be mutable. Otherwise the session is purged and Wipe panics with core.ErrBufferImmutable. Nothing happens if the LockedBuffer has been destroyed. Destroy wipes a LockedBuffer whatever its state and is the way to dispose of one.
 */
 func (b *LockedBuffer) Wipe() {
-	if !b.IsAlive() {
-		return
-	}
-
-	b.Lock()
-	defer b.Unlock()
-
-	core.Wipe(b.Bytes())
+	b.Modify(0, core.Wipe)
 }
 
 /*

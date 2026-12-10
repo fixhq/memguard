@@ -294,3 +294,77 @@ func TestBufferList(t *testing.T) {
 	}
 	l.remove(a)
 }
+
+// TestModify checks the gate in front of every write to a Buffer's data: it
+// reaches the data only for a live, mutable Buffer and an offset inside the
+// data, and reports the reason otherwise without calling the writer.
+func TestModify(t *testing.T) {
+	b, err := NewBuffer(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Destroy()
+	copy(b.Data(), "abcdefgh")
+
+	called := false
+	record := func(dst []byte) { called = true }
+
+	for _, tc := range []struct {
+		want    error
+		name    string
+		offset  int
+		wantLen int
+		frozen  bool
+	}{
+		{name: "start", offset: 0, wantLen: 8},
+		{name: "middle", offset: 3, wantLen: 5},
+		{name: "last byte", offset: 7, wantLen: 1},
+		{name: "end of the data", offset: 8, wantLen: 0},
+		{name: "negative offset", offset: -1, want: ErrInvalidOffset},
+		{name: "one past the end", offset: 9, want: ErrInvalidOffset},
+		{name: "frozen", offset: 0, frozen: true, want: ErrBufferImmutable},
+		{name: "frozen, bad offset", offset: 99, frozen: true, want: ErrBufferImmutable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.frozen {
+				b.Freeze()
+				defer b.Melt()
+			}
+
+			gotLen := -1
+			err := b.modify(tc.offset, func(dst []byte) { gotLen = len(dst) })
+			if err != tc.want {
+				t.Fatalf("modify(%d) = %v, want %v", tc.offset, err, tc.want)
+			}
+			if tc.want != nil {
+				if gotLen != -1 {
+					t.Error("the writer was called for a refused write")
+				}
+				return
+			}
+			if gotLen != tc.wantLen {
+				t.Errorf("the writer got %d bytes, want %d", gotLen, tc.wantLen)
+			}
+		})
+	}
+
+	if string(b.Data()) != "abcdefgh" {
+		t.Errorf("the data changed to %q", b.Data())
+	}
+
+	// A destroyed Buffer is left alone: no error, and the writer is not called.
+	gone, err := NewBuffer(8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Destroy()
+	if err := gone.modify(0, record); err != nil {
+		t.Errorf("modify on a destroyed Buffer = %v, want nil", err)
+	}
+	if err := gone.modify(99, record); err != nil {
+		t.Errorf("modify on a destroyed Buffer at a bad offset = %v, want nil", err)
+	}
+	if called {
+		t.Error("the writer was called for a destroyed Buffer")
+	}
+}
