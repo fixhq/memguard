@@ -6,60 +6,187 @@ on:
   pull_request:
     branches: [master]
 
+# Least privilege: CI only needs to read the repository.
+permissions:
+  contents: read
+
+env:
+  # Fail loudly if a build would need to modify go.mod/go.sum, so CI always
+  # tests the committed dependency graph. This replaces the "go get ./..." the
+  # build steps used to run, which could rewrite both files on the runner.
+  GOFLAGS: -mod=readonly
+  # The Go toolchain for every job, pinned to an exact release. Bump it here.
+  GO_VERSION: "1.27.5"
+
+# Every input is pinned: runner images by release, actions by commit, tools by
+# version. To update a runner, see the labels in the actions/runner-images
+# README. To update an action, take the commit of the release tag and keep the
+# tag in the trailing comment.
+
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: "stable"
+          # Don't leave the repo-scoped token in .git/config after checkout.
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
       - name: Build
         run: |
           go version
-          go get ./...
           go build -race -v ./...
+      - name: Vet
+        run: go vet ./...
       - name: Test
         run: go test -race -v ./...
       - name: Bench
         run: go test -run=XXX -bench=. ./...
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-26
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: "stable"
+          # Don't leave the repo-scoped token in .git/config after checkout.
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
       - name: Build
         run: |
           go version
-          go get ./...
           go build -race -v ./...
+      - name: Vet
+        run: go vet ./...
       - name: Test
         run: go test -race -v ./...
       - name: Bench
         run: go test -run=XXX -bench=. ./...
 
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          go-version: "stable"
+          # Don't leave the repo-scoped token in .git/config after checkout.
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
       - name: Install MinGW (for gcc)
-        run: choco install -y mingw
+        # The race detector needs a C toolchain. Pin it by content hash instead
+        # of trusting the Chocolatey feed. GCC 16.1.0 (winlibs, UCRT runtime);
+        # the SHA-256 is the winlibs GitHub release asset digest, re-verified on
+        # every run, so swapped bytes fail the job rather than silently running
+        # an unexpected toolchain. To bump: update url and sha256 together from
+        # the release asset's "digest" field. memcall's workflow pins the same
+        # download.
+        #
+        # Previous approach (no version and no checksum):
+        #   choco install -y mingw
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/brechtsanders/winlibs_mingw/releases/download/16.1.0posix-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.1.0-mingw-w64ucrt-14.0.0-r3.zip'
+          $sha = '4273565109cd8ab8ecef1b0dc2a56fd7f5c7ee0885840a1c011b9325160ec0c3'
+          Invoke-WebRequest -Uri $url -OutFile mingw.zip
+          $got = (Get-FileHash mingw.zip -Algorithm SHA256).Hash.ToLower()
+          if ($got -ne $sha) { throw "MinGW checksum mismatch: expected $sha, got $got" }
+          Expand-Archive -Path mingw.zip -DestinationPath C:\mingw-toolchain -Force
+          Add-Content -Path $env:GITHUB_PATH -Value 'C:\mingw-toolchain\mingw64\bin'
       - name: Build
         run: |
           go version
-          go get ./...
           $env:CGO_ENABLED=1; go build -race -v ./...
+      - name: Vet
+        run: go vet ./...
       - name: Test
         run: |
           $env:CGO_ENABLED=1; go test -race -v ./...
       - name: Bench
         run: go test -run=XXX -bench=. ./...
+
+  # Type-check the code and its tests for targets that have no native runner.
+  # Several test files are built only on some of them, and memcall's platform
+  # support differs by target. These targets are compiled and vetted here and
+  # never executed.
+  cross-compile:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: freebsd
+            goarch: amd64
+          - goos: freebsd
+            goarch: arm64
+          # 32-bit FreeBSD is where memcall's DisableTracing is unsupported.
+          - goos: freebsd
+            goarch: "386"
+          - goos: dragonfly
+            goarch: amd64
+          - goos: netbsd
+            goarch: amd64
+          - goos: openbsd
+            goarch: amd64
+          - goos: solaris
+            goarch: amd64
+          - goos: illumos
+            goarch: amd64
+          - goos: aix
+            goarch: ppc64
+          - goos: android
+            goarch: arm64
+          - goos: linux
+            goarch: arm64
+          - goos: linux
+            goarch: "386"
+          - goos: darwin
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the repo-scoped token in .git/config after checkout.
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Cross-compile (${{ matrix.goos }}/${{ matrix.goarch }})
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          go version
+          go build -v ./...
+          go vet ./...
+
+  # Flag known-vulnerable dependencies (e.g. golang.org/x/crypto) automatically.
+  govulncheck:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the repo-scoped token in .git/config after checkout.
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          govulncheck ./...
