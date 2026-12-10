@@ -20,16 +20,29 @@ var (
 )
 
 /*
-CatchSignal assigns a given function to be run in the event of a signal being received by the process. If no signals are provided all signals will be caught.
+CatchSignal assigns a given function to be run in the event of one of the given signals being received by the process.
 
  1. Signal is caught by the process
  2. Interrupt handler is executed
  3. Secure session state is wiped
  4. Process terminates with exit code 1
 
+Both arguments are required, and CatchSignal purges the session and panics if either is missing:
+
+  - At least one signal must be named. An empty list would mean every signal, and that includes signals a healthy program receives all the time: the Go runtime sends SIGURG to its own threads to schedule goroutines, a terminal sends SIGWINCH when its window is resized, and the kernel sends SIGCHLD when a child process exits. Each of them would end the process.
+  - The function must not be nil. Pass a function that does nothing if there is nothing to do before the wipe.
+
 This function can be called multiple times with the effect that only the last call will have any effect.
 */
 func CatchSignal(f func(os.Signal), signals ...os.Signal) {
+	// Refuse arguments that cannot work now, at setup, and not when a signal arrives.
+	if f == nil {
+		core.Panic("<memguard::CatchSignal> the handler function is nil")
+	}
+	if len(signals) == 0 {
+		core.Panic("<memguard::CatchSignal> no signals were given; name the signals to catch, for example os.Interrupt")
+	}
+
 	create.Do(func() {
 		// Start a goroutine to listen on the channels.
 		go func() {
