@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"unsafe"
 
@@ -10,6 +11,17 @@ import (
 
 var (
 	buffers = new(bufferList)
+)
+
+// The memcall functions this package calls, held in variables so that a test
+// can make one of them fail. A kernel refusing to protect or free memory is
+// rare and cannot be provoked on demand, yet the code that handles it is where
+// secrets get wiped when things go wrong, so it has to be testable.
+var (
+	memAlloc   = memcall.Alloc
+	memLock    = memcall.Lock
+	memProtect = memcall.Protect
+	memFree    = memcall.Free
 )
 
 // ErrNullBuffer is returned when attempting to construct a buffer of size less than one.
@@ -74,7 +86,7 @@ func newBuffer(size int) (*Buffer, error) {
 	if innerLen == size {
 		innerLen += pageSize
 	}
-	b.memory, err = memcall.Alloc((2 * pageSize) + innerLen)
+	b.memory, err = memAlloc((2 * pageSize) + innerLen)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +96,7 @@ func newBuffer(size int) (*Buffer, error) {
 
 	// From here on a failure must give the memory back. Free wipes, unlocks and unmaps it whatever state the pages are in. Its own error is dropped in favor of the one that caused the failure.
 	release := func(cause error) (*Buffer, error) {
-		_ = memcall.Free(b.memory)
+		_ = memFree(b.memory)
 		return nil, cause
 	}
 
@@ -100,7 +112,7 @@ func newBuffer(size int) (*Buffer, error) {
 	b.canary = unsafe.Slice(&b.memory[pageSize], len(b.inner)-len(b.data)) // #nosec G103 -- safe: sub-slicing contiguous mmap'd region
 
 	// Lock the pages that will hold sensitive data.
-	if err := memcall.Lock(b.inner); err != nil {
+	if err := memLock(b.inner); err != nil {
 		return release(err)
 	}
 
@@ -112,10 +124,10 @@ func newBuffer(size int) (*Buffer, error) {
 	Copy(b.postguard, b.canary)
 
 	// Make the guard pages inaccessible.
-	if err := memcall.Protect(b.preguard, memcall.NoAccess()); err != nil {
+	if err := memProtect(b.preguard, memcall.NoAccess()); err != nil {
 		return release(err)
 	}
-	if err := memcall.Protect(b.postguard, memcall.NoAccess()); err != nil {
+	if err := memProtect(b.postguard, memcall.NoAccess()); err != nil {
 		return release(err)
 	}
 
@@ -156,7 +168,7 @@ func (b *Buffer) freeze() error {
 	}
 
 	if b.mutable {
-		if err := memcall.Protect(b.inner, memcall.ReadOnly()); err != nil {
+		if err := memProtect(b.inner, memcall.ReadOnly()); err != nil {
 			return err
 		}
 		b.mutable = false
@@ -181,7 +193,7 @@ func (b *Buffer) melt() error {
 	}
 
 	if !b.mutable {
-		if err := memcall.Protect(b.inner, memcall.ReadWrite()); err != nil {
+		if err := memProtect(b.inner, memcall.ReadWrite()); err != nil {
 			return err
 		}
 		b.mutable = true
@@ -259,6 +271,28 @@ func (b *Buffer) discard() error {
 	return nil
 }
 
+// wipeInPlace zeroes the data of a Buffer without destroying it, making the
+// memory writable first if the Buffer is frozen. Purge falls back to it for a
+// Buffer whose destroy failed, so that the data is gone even though the memory
+// could not be released. It never panics, so it is safe to call with the key
+// mutex held.
+func (b *Buffer) wipeInPlace() error {
+	b.Lock()
+	defer b.Unlock()
+
+	if b.data == nil {
+		return nil
+	}
+	if !b.mutable {
+		if err := memProtect(b.inner, memcall.ReadWrite()); err != nil {
+			return fmt.Errorf("<memguard::core> could not make an immutable buffer writable to wipe it: %w", err)
+		}
+		b.mutable = true
+	}
+	Wipe(b.data)
+	return nil
+}
+
 func (b *Buffer) destroy() error {
 	if b == nil {
 		return nil
@@ -274,7 +308,7 @@ func (b *Buffer) destroy() error {
 	}
 
 	// Make all of the memory readable and writable.
-	if err := memcall.Protect(b.memory, memcall.ReadWrite()); err != nil {
+	if err := memProtect(b.memory, memcall.ReadWrite()); err != nil {
 		return err
 	}
 	b.mutable = true
@@ -296,7 +330,7 @@ func (b *Buffer) destroy() error {
 	// refuses to unlock pages that are not locked, so a second attempt at
 	// destroy, after Free had failed the first time, would stop at the Unlock
 	// and never reach Free again.
-	if err := memcall.Free(b.memory); err != nil {
+	if err := memFree(b.memory); err != nil {
 		return err
 	}
 

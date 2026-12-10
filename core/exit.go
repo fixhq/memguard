@@ -1,10 +1,9 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"os"
-
-	"github.com/fixhq/memcall"
 )
 
 /*
@@ -49,27 +48,31 @@ func Purge() {
 		// Get a snapshot of existing Buffers.
 		snapshot := buffers.flush()
 
-		// Destroy them, performing the usual sanity checks.
+		// Destroy them, performing the usual sanity checks. Every failure is
+		// kept, so the panic below reports all of them and errors.Is can find
+		// each one.
+		keep := func(err error) {
+			if opErr == nil {
+				opErr = err
+			} else {
+				opErr = errors.Join(opErr, err)
+			}
+		}
 		for _, b := range snapshot {
-			if err := b.destroy(); err != nil {
-				if opErr == nil {
-					opErr = err
-				} else {
-					opErr = fmt.Errorf("%s; %s", opErr.Error(), err.Error())
-				}
-				// buffer destroy failed; wipe instead
-				b.Lock()
-				if !b.mutable {
-					if err := memcall.Protect(b.inner, memcall.ReadWrite()); err != nil {
-						// couldn't change it to mutable; we can't wipe it! (could this happen?)
-						// not sure what we can do at this point, just warn and move on
-						b.Unlock()
-						fmt.Fprintf(os.Stderr, "!WARNING: failed to wipe immutable buffer data")
-						continue // wipe in subprocess?
-					}
-				}
-				Wipe(b.data)
-				b.Unlock()
+			err := b.destroy()
+			if err == nil {
+				continue
+			}
+			keep(err)
+
+			// The Buffer could not be destroyed, so its memory stays mapped.
+			// Wipe the data where it is.
+			if err := b.wipeInPlace(); err != nil {
+				// The memory could not be made writable, so the data is still
+				// there and nothing more can be done from here. Say so where an
+				// operator will see it, as well as in the panic.
+				keep(err)
+				fmt.Fprintln(os.Stderr, "!WARNING: failed to wipe immutable buffer data")
 			}
 		}
 	}()
