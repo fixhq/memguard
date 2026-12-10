@@ -2,6 +2,7 @@ package memguard
 
 import (
 	"container/list"
+	"errors"
 	"io"
 	"os"
 	"sync"
@@ -12,7 +13,14 @@ import (
 // StreamChunkSize is the maximum amount of data that is locked into memory at a time.
 // If you get error allocating memory, increase your system's mlock limits.
 // Use 'ulimit -l' to see mlock limit on unix systems.
+//
+// It must be at least one. Stream.Write returns ErrStreamChunkSize otherwise.
+// Set it before streams are in use: it is an ordinary variable, and changing it
+// while another goroutine is writing is a data race.
 var StreamChunkSize = os.Getpagesize() * 4
+
+// ErrStreamChunkSize is returned by Stream.Write when StreamChunkSize is less than one.
+var ErrStreamChunkSize = errors.New("<memguard::ErrStreamChunkSize> StreamChunkSize must be at least one")
 
 type queue struct {
 	*list.List
@@ -57,16 +65,27 @@ func NewStream() *Stream {
 /*
 Write encrypts and writes some given data to a Stream object.
 
-The data is broken down into chunks and added to the stream in order. The last thing to be written to the stream is the last thing that will be read back.
+The data is broken down into chunks of at most StreamChunkSize bytes and added to the stream in order. The last thing to be written to the stream is the last thing that will be read back.
+
+If StreamChunkSize is less than one, nothing is written and ErrStreamChunkSize is returned.
 */
 func (s *Stream) Write(data []byte) (int, error) {
 	s.Lock()
 	defer s.Unlock()
 
-	for i := 0; i < len(data); i += StreamChunkSize {
-		end := i + StreamChunkSize
-		if end > len(data) {
-			end = len(data)
+	// Read the chunk size once. A size below one would never advance through
+	// the data (zero) or would index it backwards (negative).
+	chunk := StreamChunkSize
+	if chunk < 1 {
+		return 0, ErrStreamChunkSize
+	}
+
+	for i := 0; i < len(data); i += chunk {
+		// Compare against what is left, so a very large chunk size cannot
+		// overflow the addition.
+		end := len(data)
+		if chunk < end-i {
+			end = i + chunk
 		}
 		// Use a mlock'd buffer to avoid plaintext on the unprotected Go heap.
 		buf := NewBuffer(end - i)

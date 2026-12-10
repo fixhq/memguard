@@ -2,10 +2,13 @@ package memguard
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/fixhq/memguard/core"
 )
@@ -252,4 +255,80 @@ func BenchmarkStreamRead(b *testing.B) {
 	}
 
 	runtime.KeepAlive(s)
+}
+
+// TestStreamChunkSize checks how Write treats StreamChunkSize. A size below
+// one is refused with ErrStreamChunkSize and writes nothing: zero used to make
+// Write loop forever and a negative size used to panic. Small and very large
+// sizes must still round-trip the data in the right number of chunks.
+func TestStreamChunkSize(t *testing.T) {
+	original := StreamChunkSize
+	defer func() { StreamChunkSize = original }()
+
+	data := []byte("yellow submarine")
+
+	for _, size := range []int{0, -1, math.MinInt} {
+		StreamChunkSize = size
+		s := NewStream()
+
+		done := make(chan struct{})
+		var n int
+		var err error
+		go func() {
+			defer close(done)
+			n, err = s.Write(data)
+		}()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("Write with StreamChunkSize = %d did not return within 5 seconds", size)
+		}
+
+		if !errors.Is(err, ErrStreamChunkSize) {
+			t.Errorf("Write with StreamChunkSize = %d returned error %v, want ErrStreamChunkSize", size, err)
+		}
+		if n != 0 {
+			t.Errorf("Write with StreamChunkSize = %d reported %d bytes written, want 0", size, n)
+		}
+		if s.Size() != 0 || s.Len() != 0 {
+			t.Errorf("Write with StreamChunkSize = %d left %d bytes in %d chunks, want an empty stream", size, s.Size(), s.Len())
+		}
+	}
+
+	for _, tc := range []struct {
+		name       string
+		size       int
+		wantChunks int
+	}{
+		{name: "one byte per chunk", size: 1, wantChunks: 16},
+		{name: "chunks of five, last one short", size: 5, wantChunks: 4},
+		{name: "exactly the data length", size: 16, wantChunks: 1},
+		{name: "one more than the data length", size: 17, wantChunks: 1},
+		{name: "the largest int", size: math.MaxInt, wantChunks: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			StreamChunkSize = tc.size
+			s := NewStream()
+
+			n, err := s.Write(data)
+			if err != nil || n != len(data) {
+				t.Fatalf("Write() = %d, %v, want %d, nil", n, err, len(data))
+			}
+			if s.Len() != tc.wantChunks {
+				t.Errorf("the stream holds %d chunks, want %d", s.Len(), tc.wantChunks)
+			}
+			if s.Size() != len(data) {
+				t.Errorf("the stream holds %d bytes, want %d", s.Size(), len(data))
+			}
+
+			all, err := s.Flush()
+			if err != nil {
+				t.Fatalf("Flush() error = %v", err)
+			}
+			defer all.Destroy()
+			if !all.EqualTo(data) {
+				t.Error("the data read back differs from the data written")
+			}
+		})
+	}
 }
