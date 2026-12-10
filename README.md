@@ -55,6 +55,7 @@ The platform details (which systems keep buffers out of core dumps, what a forke
 Code written for awnumar/memguard may see these changes in behavior:
 
 - `CatchSignal` panics when given no signals or a nil handler. An empty list used to mean every signal, and that ended the process on the signals the Go runtime sends itself.
+- A later `CatchSignal` call replaces the signals of the earlier one as well as its function. They used to accumulate. It also no longer removes signal registrations the program made on its own channels.
 - `EqualTo` is false for a destroyed or empty `LockedBuffer`, even when compared with an empty argument.
 - `Copy`, `Move` and `Wipe` on a frozen `LockedBuffer` purge the session and panic with `core.ErrBufferImmutable`. They used to end the process with a fault.
 - When memory cannot be locked during an `Enclave` operation, the session is purged and the call panics. It used to hang.

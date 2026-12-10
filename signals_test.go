@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"syscall"
 	"testing"
@@ -180,5 +181,89 @@ func TestCatchSignalRefusesMissingArguments(t *testing.T) {
 				t.Errorf("output does not show a panic containing %q\n%s", tc.want, output)
 			}
 		})
+	}
+}
+
+// TestCatchSignalLaterCallReplacesSignals checks that a second call replaces
+// the first call's signals as well as its function, and that the program's own
+// signal channels are left alone.
+//
+// The helper registers its own channel for SIGUSR1 first, so that signal is
+// never fatal. It then names SIGUSR1 in one CatchSignal call and only SIGUSR2
+// in a second. A SIGUSR1 sent after that must reach the helper's own channel
+// and must not run either function. A SIGUSR2 must then run the second
+// function and end the process with status 1.
+func TestCatchSignalLaterCallReplacesSignals(t *testing.T) {
+	if os.Getenv(signalHelper) == "1" {
+		own := make(chan os.Signal, 1)
+		signal.Notify(own, syscall.SIGUSR1)
+
+		CatchSignal(func(s os.Signal) { fmt.Println("FIRST", signalHandlerRan, s) }, syscall.SIGUSR1)
+		CatchSignal(func(s os.Signal) { fmt.Println("SECOND", signalHandlerRan, s) }, syscall.SIGUSR2)
+
+		process, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			fmt.Println("find own process:", err)
+			os.Exit(3)
+		}
+		if err := process.Signal(syscall.SIGUSR1); err != nil {
+			fmt.Println("signal own process:", err)
+			os.Exit(3)
+		}
+		select {
+		case s := <-own:
+			fmt.Println("OWN CHANNEL RECEIVED", s)
+		case <-time.After(5 * time.Second):
+			fmt.Println("the program's own channel received nothing")
+			os.Exit(6)
+		}
+		// Give a wrongly-kept registration time to end the process.
+		time.Sleep(500 * time.Millisecond)
+		fmt.Println("SURVIVED THE FIRST CALL'S SIGNAL")
+
+		signalSelfAndWait(syscall.SIGUSR2)
+		return
+	}
+
+	status, output := runSignalHelper(t, "TestCatchSignalLaterCallReplacesSignals")
+	if status != 1 {
+		t.Errorf("exit status = %d, want 1 from the second function\n%s", status, output)
+	}
+	for _, want := range []string{
+		"OWN CHANNEL RECEIVED " + syscall.SIGUSR1.String(),
+		"SURVIVED THE FIRST CALL'S SIGNAL",
+		"SECOND " + signalHandlerRan + " " + syscall.SIGUSR2.String(),
+	} {
+		if !bytes.Contains(output, []byte(want)) {
+			t.Errorf("output does not contain %q\n%s", want, output)
+		}
+	}
+	if bytes.Contains(output, []byte("FIRST "+signalHandlerRan)) {
+		t.Errorf("the first call's function ran\n%s", output)
+	}
+	if bytes.Contains(output, []byte(signalHandlerRan+" "+syscall.SIGUSR1.String())) {
+		t.Errorf("a function ran for a signal only the first call named\n%s", output)
+	}
+}
+
+// TestCatchSignalSharedSignalStaysCaught checks the other half of replacement:
+// a signal named in both calls is still caught, by the second function.
+func TestCatchSignalSharedSignalStaysCaught(t *testing.T) {
+	if os.Getenv(signalHelper) == "1" {
+		CatchSignal(func(s os.Signal) { fmt.Println("FIRST", signalHandlerRan, s) }, syscall.SIGUSR1, syscall.SIGTERM)
+		CatchSignal(func(s os.Signal) { fmt.Println("SECOND", signalHandlerRan, s) }, syscall.SIGTERM)
+		signalSelfAndWait(syscall.SIGTERM)
+		return
+	}
+
+	status, output := runSignalHelper(t, "TestCatchSignalSharedSignalStaysCaught")
+	if status != 1 {
+		t.Errorf("exit status = %d, want 1\n%s", status, output)
+	}
+	if want := "SECOND " + signalHandlerRan + " " + syscall.SIGTERM.String(); !bytes.Contains(output, []byte(want)) {
+		t.Errorf("output does not contain %q\n%s", want, output)
+	}
+	if bytes.Contains(output, []byte("FIRST "+signalHandlerRan)) {
+		t.Errorf("the first call's function ran\n%s", output)
 	}
 }
