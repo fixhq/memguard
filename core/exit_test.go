@@ -16,9 +16,15 @@ func TestPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldKey := getOrCreateKey()
+	oldKey, err := getOrCreateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 	Purge()
-	key := getOrCreateKey()
+	key, err := getOrCreateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Verify that the buffers list contains only the important buffers.
 	buffers.RLock()

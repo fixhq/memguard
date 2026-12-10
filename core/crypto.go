@@ -34,9 +34,10 @@ func Encrypt(plaintext, key []byte) ([]byte, error) {
 	k := (*[32]byte)(unsafe.Pointer(&key[0])) // #nosec G103 -- safe: key length validated to 32 above
 
 	// Allocate space for and generate a nonce value.
+	// A failure is returned and not turned into a panic here: callers may hold a Buffer's lock, and a panic purges the session, which needs that lock.
 	var nonce [24]byte
 	if err := Scramble(nonce[:]); err != nil {
-		Panic(err)
+		return nil, err
 	}
 
 	// Encrypt m and return the result.

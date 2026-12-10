@@ -42,8 +42,21 @@ type Buffer struct {
 
 /*
 NewBuffer is a raw constructor for the Buffer object.
+
+It returns ErrNullBuffer for a size less than one. Any other failure, such as the kernel refusing to lock the memory, purges the session and panics.
+
+NewBuffer must not be called while holding the key mutex, a Coffer's lock or a Buffer's lock: the purge takes all three and would wait on the caller forever. Code that holds one of them uses newBuffer and passes the error up to a caller that holds none.
 */
 func NewBuffer(size int) (*Buffer, error) {
+	b, err := newBuffer(size)
+	if err != nil && !errors.Is(err, ErrNullBuffer) {
+		Panic(err)
+	}
+	return b, err
+}
+
+// newBuffer constructs a Buffer and reports every failure as an error. It never panics and never purges, so it is safe to call with a lock held. On failure nothing is left allocated.
+func newBuffer(size int) (*Buffer, error) {
 	var err error
 
 	if size < 1 {
@@ -60,10 +73,16 @@ func NewBuffer(size int) (*Buffer, error) {
 	}
 	b.memory, err = memcall.Alloc((2 * pageSize) + innerLen)
 	if err != nil {
-		Panic(err)
+		return nil, err
 	}
 	if b.memory == nil {
-		Panic("<memguard::core> memcall.Alloc returned nil without error")
+		return nil, errors.New("<memguard::core> memcall.Alloc returned nil without error")
+	}
+
+	// From here on a failure must give the memory back. Free wipes, unlocks and unmaps it whatever state the pages are in. Its own error is dropped in favor of the one that caused the failure.
+	release := func(cause error) (*Buffer, error) {
+		_ = memcall.Free(b.memory)
+		return nil, cause
 	}
 
 	// Construct slice reference for data buffer.
@@ -79,22 +98,22 @@ func NewBuffer(size int) (*Buffer, error) {
 
 	// Lock the pages that will hold sensitive data.
 	if err := memcall.Lock(b.inner); err != nil {
-		Panic(err)
+		return release(err)
 	}
 
-	// Initialise the canary value and reference regions.
+	// Initialize the canary value and reference regions.
 	if err := Scramble(b.canary); err != nil {
-		Panic(err)
+		return release(err)
 	}
 	Copy(b.preguard, b.canary)
 	Copy(b.postguard, b.canary)
 
 	// Make the guard pages inaccessible.
 	if err := memcall.Protect(b.preguard, memcall.NoAccess()); err != nil {
-		Panic(err)
+		return release(err)
 	}
 	if err := memcall.Protect(b.postguard, memcall.NoAccess()); err != nil {
-		Panic(err)
+		return release(err)
 	}
 
 	// Set remaining properties
@@ -194,6 +213,15 @@ func (b *Buffer) Destroy() {
 	}
 	// Remove this one from global slice.
 	buffers.remove(b)
+}
+
+// discard destroys the Buffer and takes it off the list of live buffers, reporting a failure as an error. Unlike Destroy it never panics, so it is safe to call with a lock held.
+func (b *Buffer) discard() error {
+	if err := b.destroy(); err != nil {
+		return err
+	}
+	buffers.remove(b)
+	return nil
 }
 
 func (b *Buffer) destroy() error {

@@ -23,16 +23,43 @@ type Coffer struct {
 	sync.Mutex
 }
 
-// NewCoffer is a raw constructor for the *Coffer object.
+// NewCoffer is a raw constructor for the *Coffer object. If the Coffer cannot be built, for example because the kernel refuses to lock its memory, the session is purged and NewCoffer panics. It must not be called with the key mutex held; see NewBuffer.
 func NewCoffer() *Coffer {
+	s, err := newCoffer()
+	if err != nil {
+		Panic(err)
+	}
+	return s
+}
+
+// newCoffer constructs a Coffer and reports every failure as an error. It never panics and never purges, so it is safe to call with the key mutex held. On failure nothing is left allocated.
+func newCoffer() (*Coffer, error) {
 	s := new(Coffer)
-	s.left, _ = NewBuffer(32)
-	s.right, _ = NewBuffer(32)
-	s.rand, _ = NewBuffer(32)
+
+	// Give back whatever was allocated before a failure. The buffers hold nothing secret yet, so a failure to destroy one is dropped in favor of the error that caused it.
+	release := func(cause error) (*Coffer, error) {
+		for _, b := range []*Buffer{s.left, s.right, s.rand} {
+			if b.destroy() == nil {
+				buffers.remove(b)
+			}
+		}
+		return nil, cause
+	}
+
+	var err error
+	if s.left, err = newBuffer(32); err != nil {
+		return release(err)
+	}
+	if s.right, err = newBuffer(32); err != nil {
+		return release(err)
+	}
+	if s.rand, err = newBuffer(32); err != nil {
+		return release(err)
+	}
 
 	s.done = make(chan struct{})
 	if err := s.Init(); err != nil {
-		Panic(err)
+		return release(err)
 	}
 
 	go func(s *Coffer) {
@@ -51,7 +78,7 @@ func NewCoffer() *Coffer {
 		}
 	}(s)
 
-	return s
+	return s, nil
 }
 
 // Init is used to reset the value stored inside a Coffer to a new random 32 byte value, overwriting the old.
@@ -81,6 +108,8 @@ func (s *Coffer) Init() error {
 
 /*
 View returns a snapshot of the contents of a Coffer inside a Buffer. As usual the Buffer should be destroyed as soon as possible after use by calling the Destroy method.
+
+An error is returned if the Coffer has been destroyed or if the Buffer cannot be created, for example because the kernel refuses to lock its memory. View does not panic: it holds the Coffer's lock, and a panic purges the session, which needs that lock.
 */
 func (s *Coffer) View() (*Buffer, error) {
 	s.Lock()
@@ -88,7 +117,7 @@ func (s *Coffer) View() (*Buffer, error) {
 	if s.destroyed() {
 		return nil, ErrCofferExpired
 	}
-	b, err := NewBuffer(32)
+	b, err := newBuffer(32)
 	if err != nil {
 		return nil, err
 	}

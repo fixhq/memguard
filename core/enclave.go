@@ -10,15 +10,20 @@ var (
 	keyMtx = sync.Mutex{}
 )
 
-func getOrCreateKey() *Coffer {
+// getOrCreateKey returns the session key, creating it first if there is none. It returns an error, and does not panic, when the key cannot be created: it holds the key mutex, and a panic purges the session, which needs that mutex.
+func getOrCreateKey() (*Coffer, error) {
 	keyMtx.Lock()
 	defer keyMtx.Unlock()
 
 	if key.Destroyed() {
-		key = NewCoffer()
+		fresh, err := newCoffer()
+		if err != nil {
+			return nil, err
+		}
+		key = fresh
 	}
 
-	return key
+	return key, nil
 }
 
 func getKey() *Coffer {
@@ -55,19 +60,28 @@ func NewEnclave(buf []byte) (*Enclave, error) {
 	e := new(Enclave)
 
 	// Get a view of the key.
-	k, err := getOrCreateKey().View()
+	//
+	// Nothing from here to the end of the function may panic. Seal calls it with the source Buffer's lock held, and a panic purges the session, which needs that lock. Failures are returned, and the caller panics once it holds no lock.
+	sessionKey, err := getOrCreateKey()
+	if err != nil {
+		return nil, err
+	}
+	k, err := sessionKey.View()
 	if err != nil {
 		return nil, err
 	}
 
 	// Encrypt the plaintext.
-	e.ciphertext, err = Encrypt(buf, k.Data())
-	if err != nil {
-		Panic(err) // key is not 32 bytes long
-	}
+	ciphertext, err := Encrypt(buf, k.Data())
 
-	// Destroy our copy of the key.
-	k.Destroy()
+	// Destroy our copy of the key, whether or not the encryption worked.
+	if discardErr := k.discard(); err == nil {
+		err = discardErr
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.ciphertext = ciphertext
 
 	// Wipe the given buffer.
 	Wipe(buf)
@@ -129,7 +143,12 @@ func Open(e *Enclave) (*Buffer, error) {
 	}
 
 	// Grab a view of the key.
-	k, err := getOrCreateKey().View()
+	sessionKey, err := getOrCreateKey()
+	if err != nil {
+		b.Destroy()
+		return nil, err
+	}
+	k, err := sessionKey.View()
 	if err != nil {
 		b.Destroy()
 		return nil, err
