@@ -62,7 +62,7 @@ Code written for awnumar/memguard may see these changes in behavior:
 
 And these additions:
 
-- `Enclave.Wipe` overwrites an enclave's ciphertext so it can no longer be opened.
+- `Enclave.Wipe` overwrites an enclave's ciphertext so it can no longer be opened, and `Enclave.IsWiped` reports whether that has happened.
 - `DisableTracing` is the opt-in call described under Limits.
 - `core.Buffer.Modify` writes to a buffer under its lock, after checking that it is alive and mutable.
 

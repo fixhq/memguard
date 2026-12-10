@@ -165,3 +165,26 @@ func TestWipeEnclave(t *testing.T) {
 		t.Error("expected ErrEnclaveExpired after second wipe; got", err)
 	}
 }
+
+// TestEnclaveWiped checks the state query on the core type.
+func TestEnclaveWiped(t *testing.T) {
+	e, err := NewEnclave([]byte("yellow submarine"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if EnclaveWiped(e) {
+		t.Error("a fresh enclave reports that it is wiped")
+	}
+
+	WipeEnclave(e)
+	if !EnclaveWiped(e) {
+		t.Error("a wiped enclave reports that it is not wiped")
+	}
+
+	if !EnclaveWiped(nil) {
+		t.Error("a nil enclave reports that it is not wiped")
+	}
+	if !EnclaveWiped(new(Enclave)) {
+		t.Error("a zero-value enclave reports that it is not wiped")
+	}
+}

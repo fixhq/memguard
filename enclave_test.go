@@ -160,3 +160,110 @@ func panics(fn func()) (panicked bool) {
 	fn()
 	return
 }
+
+// TestEnclaveIsWiped checks the state query against every way an Enclave can
+// come to hold nothing, and that it never reports a live Enclave as wiped.
+func TestEnclaveIsWiped(t *testing.T) {
+	e := NewEnclave([]byte("yellow submarine"))
+	if e == nil {
+		t.Fatal("got nil enclave")
+	}
+	if e.IsWiped() {
+		t.Error("a fresh enclave reports that it is wiped")
+	}
+
+	// Opening an enclave does not wipe it.
+	b, err := e.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Destroy()
+	if e.IsWiped() {
+		t.Error("an enclave reports that it is wiped after being opened")
+	}
+
+	e.Wipe()
+	if !e.IsWiped() {
+		t.Error("a wiped enclave reports that it is not wiped")
+	}
+	e.Wipe()
+	if !e.IsWiped() {
+		t.Error("an enclave wiped twice reports that it is not wiped")
+	}
+
+	// Enclaves that hold nothing count as wiped: a nil pointer, the zero value,
+	// and what the constructors return for empty input.
+	var none *Enclave
+	if !none.IsWiped() {
+		t.Error("a nil enclave reports that it is not wiped")
+	}
+	if !new(Enclave).IsWiped() {
+		t.Error("a zero-value enclave reports that it is not wiped")
+	}
+	if !NewEnclave(nil).IsWiped() {
+		t.Error("the nil enclave returned for empty input reports that it is not wiped")
+	}
+
+	// Purge changes the session key but does not wipe an enclave's ciphertext:
+	// the enclave can no longer be opened, yet it is not wiped.
+	kept := NewEnclave([]byte("yellow submarine"))
+	Purge()
+	if kept.IsWiped() {
+		t.Error("an enclave reports that it is wiped after Purge")
+	}
+	if _, err := kept.Open(); err != core.ErrDecryptionFailed {
+		t.Errorf("Open after Purge = %v, want ErrDecryptionFailed", err)
+	}
+	kept.Wipe()
+}
+
+// TestEnclaveIsWipedConcurrent checks that IsWiped is safe to call while other
+// goroutines open and wipe the same Enclave, and that it never goes back from
+// wiped to not wiped. Run with the race detector to make the first part count.
+func TestEnclaveIsWipedConcurrent(t *testing.T) {
+	e := NewEnclave([]byte("yellow submarine"))
+	if e == nil {
+		t.Fatal("got nil enclave")
+	}
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			seenWiped := false
+			for range 200 {
+				wiped := e.IsWiped()
+				if seenWiped && !wiped {
+					t.Error("IsWiped went from true back to false")
+					return
+				}
+				seenWiped = wiped
+
+				b, err := e.Open()
+				switch err {
+				case nil:
+					b.Destroy()
+				case core.ErrEnclaveExpired:
+					if !e.IsWiped() {
+						t.Error("Open reported a wiped enclave but IsWiped is false")
+						return
+					}
+				default:
+					t.Errorf("Open() = %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		e.Wipe()
+	}()
+	wg.Wait()
+
+	if !e.IsWiped() {
+		t.Error("the enclave is not wiped after Wipe returned")
+	}
+}

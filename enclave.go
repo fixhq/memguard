@@ -68,10 +68,24 @@ func (e *Enclave) Size() int {
 Wipe overwrites the encrypted contents of an Enclave with zeroes. The Enclave cannot be opened afterwards; Open will return core.ErrEnclaveExpired.
 
 It is safe to call on a nil Enclave, more than once, and concurrently with Open. LockedBuffers that were already returned by Open are not affected and should be destroyed separately.
+
+What this does and does not promise: an Enclave's ciphertext is an ordinary Go heap slice, not locked or guarded memory like a LockedBuffer. Wipe zeroes it where it lives in memory. It cannot reach a copy the operating system has already written to swap. And zeroing in place is complete only because the Go garbage collector does not move heap objects, which is how the runtime behaves today and not something the language guarantees.
 */
 func (e *Enclave) Wipe() {
 	if e == nil {
 		return
 	}
 	core.WipeEnclave(e.Enclave)
+}
+
+/*
+IsWiped returns a boolean value indicating if an Enclave has been wiped and can no longer be opened. A nil Enclave holds nothing and counts as wiped.
+
+The answer can be out of date by the time it is used if another goroutine may wipe the Enclave. Open returns core.ErrEnclaveExpired in that case, so check its error as well.
+*/
+func (e *Enclave) IsWiped() bool {
+	if e == nil {
+		return true
+	}
+	return core.EnclaveWiped(e.Enclave)
 }
