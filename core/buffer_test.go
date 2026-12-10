@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"testing"
 	"unsafe"
+
+	"github.com/fixhq/memcall"
 )
 
 func TestNewBuffer(t *testing.T) {
@@ -366,5 +368,70 @@ func TestModify(t *testing.T) {
 	}
 	if called {
 		t.Error("the writer was called for a destroyed Buffer")
+	}
+}
+
+// TestDestroyDoesNotNeedPagesLocked checks that a Buffer can be destroyed when
+// its pages are not locked. That is the state a Buffer is left in when a first
+// attempt to destroy it unlocked the pages and then failed to free them; the
+// retry must still reach the free. memcall refuses to unlock pages that are not
+// locked, so destroy must not ask it to.
+func TestDestroyDoesNotNeedPagesLocked(t *testing.T) {
+	b, err := NewBuffer(32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copy(b.Data(), "yellow submarine")
+
+	// Put the Buffer in the state described above.
+	if err := memcall.Unlock(b.inner); err != nil {
+		t.Fatalf("memcall.Unlock: %v", err)
+	}
+	// Confirm the premise: a second Unlock is refused.
+	if err := memcall.Unlock(b.inner); err == nil || err.Error() != memcall.ErrNotLocked {
+		t.Fatalf("second memcall.Unlock = %v, want %q", err, memcall.ErrNotLocked)
+	}
+
+	if err := b.discard(); err != nil {
+		t.Fatalf("destroying a Buffer whose pages are not locked: %v", err)
+	}
+	if b.alive || b.memory != nil || b.Data() != nil {
+		t.Error("the Buffer was not fully destroyed")
+	}
+	if buffers.exists(b) {
+		t.Error("the Buffer is still on the list of live buffers")
+	}
+
+	// Destroying it again is still a no-op.
+	if err := b.destroy(); err != nil {
+		t.Errorf("destroying a destroyed Buffer: %v", err)
+	}
+}
+
+// TestDestroyFrozenAndGuarded checks that destroy works from every protection
+// state a live Buffer can be in, since it now relies on one Protect call and on
+// Free for the rest.
+func TestDestroyFrozenAndGuarded(t *testing.T) {
+	for _, tc := range []struct {
+		prepare func(b *Buffer)
+		name    string
+	}{
+		{name: "mutable", prepare: func(b *Buffer) {}},
+		{name: "frozen", prepare: func(b *Buffer) { b.Freeze() }},
+		{name: "frozen then melted", prepare: func(b *Buffer) { b.Freeze(); b.Melt() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, err := NewBuffer(32)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.prepare(b)
+			if err := b.discard(); err != nil {
+				t.Fatalf("destroy: %v", err)
+			}
+			if b.alive || b.memory != nil {
+				t.Error("the Buffer was not fully destroyed")
+			}
+		})
 	}
 }

@@ -290,12 +290,12 @@ func (b *Buffer) destroy() error {
 	// Wipe the memory.
 	Wipe(b.memory)
 
-	// Unlock pages locked into memory.
-	if err := memcall.Unlock(b.inner); err != nil {
-		return err
-	}
-
-	// Free all related memory.
+	// Free all related memory. Free wipes the region once more, unlocks it and
+	// unmaps it, in that order, so the pages stay locked until the moment they
+	// are released. There is deliberately no separate Unlock before it: memcall
+	// refuses to unlock pages that are not locked, so a second attempt at
+	// destroy, after Free had failed the first time, would stop at the Unlock
+	// and never reach Free again.
 	if err := memcall.Free(b.memory); err != nil {
 		return err
 	}
