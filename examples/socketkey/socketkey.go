@@ -51,7 +51,7 @@ func SocketKey(size int) {
 		if err := listener.Close(); err != nil {
 			fmt.Fprintf(os.Stderr, "warning: listener close: %v\n", err)
 		}
-	}, os.Interrupt, os.Kill)
+	}, os.Interrupt) // SIGKILL cannot be caught, so there is no point naming os.Kill.
 
 	// Purge the session before returning.
 	defer memguard.Purge()

@@ -14,12 +14,14 @@ import (
 LockedBuffer is a structure that holds raw sensitive data.
 
 The number of LockedBuffers that you are able to create is limited by how much memory your system's kernel allows each process to mlock/VirtualLock. Therefore you should call Destroy on LockedBuffers that you no longer need or defer a Destroy call after creating a new LockedBuffer.
+
+There is no finalizer. A LockedBuffer that is dropped without Destroy is never cleaned up by the garbage collector: its memory stays locked and mapped, with its contents, for the life of the process.
 */
 type LockedBuffer struct {
 	*core.Buffer
 }
 
-// Constructs a LockedBuffer object from a core.Buffer while also setting up the finalizer for it.
+// Constructs a LockedBuffer object from a core.Buffer. No finalizer is set; see LockedBuffer.
 func newBuffer(buf *core.Buffer) *LockedBuffer {
 	return &LockedBuffer{buf}
 }
@@ -388,6 +390,8 @@ func (b *LockedBuffer) Reader() *bytes.Reader {
 
 /*
 String returns a string representation of the protected region of memory.
+
+WARNING: The string is a copy of the data on the ordinary Go heap. It is not locked, it cannot be wiped, and it stays in memory until the garbage collector reuses the space, which may be long after the LockedBuffer is destroyed. Use Bytes where the data can stay in protected memory.
 */
 func (b *LockedBuffer) String() string {
 	return string(b.Bytes())

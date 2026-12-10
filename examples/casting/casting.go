@@ -62,13 +62,13 @@ func SecureStruct() (*memguard.LockedBuffer, *Secure) {
 
 // SecureStructArray allocates enough memory to hold an array of Secure structs and returns them.
 func SecureStructArray() (*memguard.LockedBuffer, *[2]Secure) {
-	// Initialise an instance of the struct type
+	// Initialize an instance of the struct type
 	s := new(Secure)
 
-	// Allocate a LockedBuffer of four times the size of the struct type
+	// Allocate a LockedBuffer of twice the size of the struct type
 	b := memguard.NewBuffer(int(unsafe.Sizeof(*s)) * 2)
 
-	// Cast a pointer to the start of the memory into a pointer of a fixed size array of Secure structs of length four
+	// Cast a pointer to the start of the memory into a pointer of a fixed size array of Secure structs of length two
 	secureArray := (*[2]Secure)(unsafe.Pointer(&b.Bytes()[0])) // #nosec G103 -- safe: cast over 2*sizeof(Secure) mlock'd allocation
 
 	// Return the LockedBuffer along with the array

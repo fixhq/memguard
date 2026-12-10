@@ -31,8 +31,9 @@ Package memguard implements a secure software enclave for the storage of sensiti
 		}
 		defer keyBuf.Destroy()
 
-		// Um output it
-		fmt.Println(keyBuf.Bytes())
+		// Use the key here. This example only reports its size:
+		// printing a key would copy it out of protected memory.
+		fmt.Println("key size:", keyBuf.Size())
 	}
 
 	func invert(key *memguard.Enclave) *memguard.Enclave {
@@ -85,6 +86,14 @@ Several functions exist to make the mass purging of data very easy. It is recomm
 	}
 	defer b.Destroy()
 
-Core dumps are disabled by default. If you absolutely require them, you can enable them by using unix.Setrlimit to set RLIMIT_CORE to an appropriate value.
+The per-process core file is disabled when the package is loaded, by setting both the soft and the hard RLIMIT_CORE to zero. An unprivileged process cannot raise the hard limit again, so a program that needs core files cannot use this package as it is.
+
+That limit does not stop every kind of dump. On Linux, a core_pattern that pipes dumps to a program (the way systemd-coredump and apport work) ignores it. A LockedBuffer still stays out of such a dump, but anything copied out of one does not. On illumos a global core file, and on Windows a crash dump configured by system policy, are not covered either. DisableTracing closes the Linux gap and also stops other processes of the same user attaching to this one. It is opt-in, because it stops a developer attaching a debugger as well:
+
+	if err := memguard.DisableTracing(); err != nil && !errors.Is(err, memguard.ErrTracingUnsupported) {
+		memguard.SafePanic(err)
+	}
+
+Three more things this package does not do for you. An Enclave keeps its ciphertext on the ordinary Go heap, which is not locked; Wipe overwrites it in memory. LockedBuffer.String copies the data into a Go string, which cannot be wiped. And there are no finalizers: a LockedBuffer that is dropped without Destroy stays locked and mapped for the life of the process.
 */
 package memguard

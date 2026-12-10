@@ -27,7 +27,9 @@ import (
 func ReadKeyFromStdin() (*memguard.Enclave, error) {
 	key, err := memguard.NewBufferFromReaderUntil(os.Stdin, '\n')
 	if err != nil {
-		// error encountered before '\n' was reached
+		// An error was encountered before '\n' was reached. The buffer still
+		// holds whatever was read up to that point, so destroy it.
+		key.Destroy()
 		return nil, err
 	}
 	if key.Size() == 0 {

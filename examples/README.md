@@ -24,9 +24,9 @@ Packages are able to import one another. This allows us to build up modules of f
 
 3. Add your program to the end of the [packages](#packages) section of this document.
 
-## Licencing
+## Licensing
 
-You own your intellectual property and so you are free to choose any licence for your program. To do this, add a licence header to the top of your source files.
+You own your intellectual property and so you are free to choose any license for your program. To do this, add a license header to the top of your source files.
 
 ## Packages
 
@@ -34,5 +34,5 @@ You own your intellectual property and so you are free to choose any licence for
 1. [`Apache-2.0`] [casting](casting) :: Some examples of representing the data in allocated buffers as different types.
 2. [`Apache-2.0`] [stdin](stdin) :: Reading from standard input directly into a guarded memory region and then sealing it.
 3. [`Apache-2.0`] [stream](stream) :: Some examples of working with Stream objects which encrypt data in memory.
-4. [[`#132`](https://github.com/awnumar/memguard/issues/132)] [deadlock](deadlock) :: Some conditions causing crashes.
-5. [`Apache-2.0`] [streams](streams) :: Multi-threaded test of streams objects.
+4. [[`#132`](https://github.com/awnumar/memguard/issues/132)] [deadlock](deadlock) :: Reproductions from an upstream issue about crashes and hangs when memory cannot be locked. The hang is fixed in this fork and tested by `TestLockFailurePanicsInsteadOfHanging`.
+5. [`Apache-2.0`] [streams](streams) :: Placeholder. The package is an empty stub.
