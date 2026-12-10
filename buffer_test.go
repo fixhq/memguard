@@ -3,6 +3,7 @@ package memguard
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"io"
 	mrand "math/rand"
@@ -685,13 +686,13 @@ func TestScramble(t *testing.T) {
 	}
 	b.Scramble()
 	if bytes.Equal(b.Bytes(), make([]byte, 32)) {
-		t.Error("buffer was not randomised")
+		t.Error("buffer was not randomized")
 	}
 	one := make([]byte, 32)
 	copy(one, b.Bytes())
 	b.Scramble()
 	if bytes.Equal(b.Bytes(), make([]byte, 32)) {
-		t.Error("buffer was not randomised")
+		t.Error("buffer was not randomized")
 	}
 	if bytes.Equal(b.Bytes(), one) {
 		t.Error("buffer did not change")
@@ -712,7 +713,7 @@ func TestWipe(t *testing.T) {
 	}
 	b.Melt()
 	if bytes.Equal(b.Bytes(), make([]byte, 32)) {
-		t.Error("buffer was not randomised")
+		t.Error("buffer was not randomized")
 	}
 	b.Wipe()
 	for i := range b.Bytes() {
@@ -1378,5 +1379,45 @@ func TestByteArray64(t *testing.T) {
 	b = newNullBuffer()
 	if b.ByteArray64() != nil {
 		t.Error("should be nil")
+	}
+}
+
+// TestTypedViewsAliasTheBuffer checks that a typed view reads and writes the
+// buffer's own memory, for a buffer whose size is a multiple of the element
+// size and for one where it is not. In the second case the view covers the
+// leading whole elements and starts at an address that is not aligned for the
+// type; see the doc comments on the view methods.
+func TestTypedViewsAliasTheBuffer(t *testing.T) {
+	for _, size := range []int{16, 9} {
+		b := NewBuffer(size)
+		for i := range b.Bytes() {
+			b.Bytes()[i] = byte(i + 1)
+		}
+
+		wide := b.Uint64()
+		if len(wide) != size/8 {
+			t.Fatalf("size %d: Uint64 view has %d elements, want %d", size, len(wide), size/8)
+		}
+		if got, want := wide[0], binary.NativeEndian.Uint64(b.Bytes()[:8]); got != want {
+			t.Errorf("size %d: reading through the Uint64 view gave %#x, want %#x", size, got, want)
+		}
+		wide[0] = 0x0102030405060708
+		if got := binary.NativeEndian.Uint64(b.Bytes()[:8]); got != 0x0102030405060708 {
+			t.Errorf("size %d: after writing through the Uint64 view the bytes read %#x", size, got)
+		}
+
+		narrow := b.Int16()
+		narrow[len(narrow)-1] = -2
+		last := 2 * (len(narrow) - 1)
+		if got := int16(binary.NativeEndian.Uint16(b.Bytes()[last : last+2])); got != -2 {
+			t.Errorf("size %d: after writing through the Int16 view the bytes read %d", size, got)
+		}
+
+		// The bytes past the last whole element are not part of the view.
+		if size == 9 && b.Bytes()[8] != 9 {
+			t.Errorf("the byte past the last whole uint64 changed to %d", b.Bytes()[8])
+		}
+
+		b.Destroy()
 	}
 }

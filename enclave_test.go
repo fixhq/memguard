@@ -40,7 +40,7 @@ func TestNewEnclaveRandom(t *testing.T) {
 		t.Error("buffer sizes incorrect")
 	}
 	if bytes.Equal(data.Bytes(), make([]byte, 32)) {
-		t.Error("buffer not randomised")
+		t.Error("buffer not randomized")
 	}
 	data.Destroy()
 	e = NewEnclaveRandom(0)

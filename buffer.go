@@ -23,12 +23,12 @@ type LockedBuffer struct {
 
 // Constructs a LockedBuffer object from a core.Buffer. No finalizer is set; see LockedBuffer.
 func newBuffer(buf *core.Buffer) *LockedBuffer {
-	return &LockedBuffer{buf}
+	return &LockedBuffer{Buffer: buf}
 }
 
 // Constructs a quasi-destroyed LockedBuffer with size zero.
 func newNullBuffer() *LockedBuffer {
-	return &LockedBuffer{new(core.Buffer)}
+	return &LockedBuffer{Buffer: new(core.Buffer)}
 }
 
 /*
@@ -261,7 +261,7 @@ func (b *LockedBuffer) Seal() *Enclave {
 		}
 		core.Panic(err)
 	}
-	return &Enclave{e}
+	return &Enclave{Enclave: e}
 }
 
 /*
@@ -403,6 +403,8 @@ Uint16 returns a slice pointing to the protected region of memory with the data 
 If called on a destroyed LockedBuffer, a nil slice will be returned.
 
 WARNING: The returned slice points directly into mlock'd memory. It becomes invalid after Destroy is called — any subsequent access results in undefined behavior. Do not retain the slice beyond the lifetime of the LockedBuffer.
+
+The data sits at the end of its memory pages, so it starts on a two-byte boundary only when the size of the LockedBuffer is a multiple of two. For any other size the elements of the returned slice are not aligned. That works on amd64 and arm64 and may fault on processors that require aligned access.
 */
 func (b *LockedBuffer) Uint16() []uint16 {
 
@@ -420,15 +422,8 @@ func (b *LockedBuffer) Uint16() []uint16 {
 		return nil
 	}
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]uint16)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*uint16)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*
@@ -437,6 +432,8 @@ Uint32 returns a slice pointing to the protected region of memory with the data 
 If called on a destroyed LockedBuffer, a nil slice will be returned.
 
 WARNING: The returned slice points directly into mlock'd memory. It becomes invalid after Destroy is called — any subsequent access results in undefined behavior. Do not retain the slice beyond the lifetime of the LockedBuffer.
+
+The data sits at the end of its memory pages, so it starts on a four-byte boundary only when the size of the LockedBuffer is a multiple of four. For any other size the elements of the returned slice are not aligned. That works on amd64 and arm64 and may fault on processors that require aligned access.
 */
 func (b *LockedBuffer) Uint32() []uint32 {
 
@@ -454,15 +451,8 @@ func (b *LockedBuffer) Uint32() []uint32 {
 		return nil
 	}
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]uint32)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*uint32)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*
@@ -471,6 +461,8 @@ Uint64 returns a slice pointing to the protected region of memory with the data 
 If called on a destroyed LockedBuffer, a nil slice will be returned.
 
 WARNING: The returned slice points directly into mlock'd memory. It becomes invalid after Destroy is called — any subsequent access results in undefined behavior. Do not retain the slice beyond the lifetime of the LockedBuffer.
+
+The data sits at the end of its memory pages, so it starts on a eight-byte boundary only when the size of the LockedBuffer is a multiple of eight. For any other size the elements of the returned slice are not aligned. That works on amd64 and arm64 and may fault on processors that require aligned access.
 */
 func (b *LockedBuffer) Uint64() []uint64 {
 
@@ -488,15 +480,8 @@ func (b *LockedBuffer) Uint64() []uint64 {
 		return nil
 	}
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]uint64)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*uint64)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*
@@ -514,15 +499,8 @@ func (b *LockedBuffer) Int8() []int8 {
 	b.RLock()
 	defer b.RUnlock()
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), b.Size(), b.Size()} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]int8)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*int8)(unsafe.Pointer(&b.Bytes()[0])), b.Size()) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*
@@ -531,6 +509,8 @@ Int16 returns a slice pointing to the protected region of memory with the data r
 If called on a destroyed LockedBuffer, a nil slice will be returned.
 
 WARNING: The returned slice points directly into mlock'd memory. It becomes invalid after Destroy is called — any subsequent access results in undefined behavior. Do not retain the slice beyond the lifetime of the LockedBuffer.
+
+The data sits at the end of its memory pages, so it starts on a two-byte boundary only when the size of the LockedBuffer is a multiple of two. For any other size the elements of the returned slice are not aligned. That works on amd64 and arm64 and may fault on processors that require aligned access.
 */
 func (b *LockedBuffer) Int16() []int16 {
 
@@ -548,15 +528,8 @@ func (b *LockedBuffer) Int16() []int16 {
 		return nil
 	}
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]int16)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*int16)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*
@@ -565,6 +538,8 @@ Int32 returns a slice pointing to the protected region of memory with the data r
 If called on a destroyed LockedBuffer, a nil slice will be returned.
 
 WARNING: The returned slice points directly into mlock'd memory. It becomes invalid after Destroy is called — any subsequent access results in undefined behavior. Do not retain the slice beyond the lifetime of the LockedBuffer.
+
+The data sits at the end of its memory pages, so it starts on a four-byte boundary only when the size of the LockedBuffer is a multiple of four. For any other size the elements of the returned slice are not aligned. That works on amd64 and arm64 and may fault on processors that require aligned access.
 */
 func (b *LockedBuffer) Int32() []int32 {
 
@@ -582,15 +557,8 @@ func (b *LockedBuffer) Int32() []int32 {
 		return nil
 	}
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]int32)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*int32)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*
@@ -599,6 +567,8 @@ Int64 returns a slice pointing to the protected region of memory with the data r
 If called on a destroyed LockedBuffer, a nil slice will be returned.
 
 WARNING: The returned slice points directly into mlock'd memory. It becomes invalid after Destroy is called — any subsequent access results in undefined behavior. Do not retain the slice beyond the lifetime of the LockedBuffer.
+
+The data sits at the end of its memory pages, so it starts on a eight-byte boundary only when the size of the LockedBuffer is a multiple of eight. For any other size the elements of the returned slice are not aligned. That works on amd64 and arm64 and may fault on processors that require aligned access.
 */
 func (b *LockedBuffer) Int64() []int64 {
 
@@ -616,15 +586,8 @@ func (b *LockedBuffer) Int64() []int64 {
 		return nil
 	}
 
-	// Construct the new slice representation.
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive-checked, mlock'd memory
-
-	// Cast the representation to the correct type and return it.
-	return *(*[]int64)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	// View the same memory as a slice of the wider type.
+	return unsafe.Slice((*int64)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive-checked, mlock'd memory; the length is derived from the buffer's size above
 }
 
 /*

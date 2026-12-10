@@ -50,13 +50,13 @@ func Uint64Array4() (*memguard.LockedBuffer, *[4]uint64) {
 
 // SecureStruct allocates a region of memory the size of a struct type and returns a pointer to that memory represented as that struct type.
 func SecureStruct() (*memguard.LockedBuffer, *Secure) {
-	// Initialise an instance of the struct type
+	// Initialize an instance of the struct type
 	s := new(Secure)
 
 	// Allocate a LockedBuffer of the correct size
 	b := memguard.NewBuffer(int(unsafe.Sizeof(*s)))
 
-	// Return the LockedBuffer along with the initialised struct
+	// Return the LockedBuffer along with the initialized struct
 	return b, (*Secure)(unsafe.Pointer(&b.Bytes()[0])) // #nosec G103 -- safe: cast over sizeof(Secure) mlock'd allocation
 }
 
@@ -81,19 +81,16 @@ func SecureStructSlice(size int) (*memguard.LockedBuffer, []Secure) {
 		return nil, nil
 	}
 
-	// Initialise an instance of the struct type
+	// Initialize an instance of the struct type
 	s := new(Secure)
 
 	// Allocate the enough memory to store the struct values
 	b := memguard.NewBuffer(int(unsafe.Sizeof(*s)) * size)
 
-	// Construct the slice from its parameters
-	var sl = struct {
-		addr uintptr
-		len  int
-		cap  int
-	}{uintptr(unsafe.Pointer(&b.Bytes()[0])), size, size} // #nosec G103 -- safe: alive mlock'd memory, size validated
+	// View the buffer's memory as a slice of the struct type. Secure holds no
+	// pointers, so the garbage collector has no interest in this memory.
+	secureSlice := unsafe.Slice((*Secure)(unsafe.Pointer(&b.Bytes()[0])), size) // #nosec G103 -- safe: alive mlock'd memory, size validated
 
 	// Return the LockedBuffer along with the constructed slice
-	return b, *(*[]Secure)(unsafe.Pointer(&sl)) // #nosec G103 -- safe: slice header constructed above with valid bounds
+	return b, secureSlice
 }

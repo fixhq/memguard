@@ -6,7 +6,7 @@ import (
 )
 
 func TestNewEnclave(t *testing.T) {
-	// Initialise some sample plaintext.
+	// Initialize some sample plaintext.
 	data := []byte("yellow submarine")
 
 	// Create the Enclave object from this data.
@@ -81,7 +81,7 @@ func TestSeal(t *testing.T) {
 }
 
 func TestOpen(t *testing.T) {
-	// Initialise an enclave to test on.
+	// Initialize an enclave to test on.
 	data := []byte("yellow submarine")
 	e, err := NewEnclave(data)
 	if err != nil {

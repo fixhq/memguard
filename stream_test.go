@@ -81,7 +81,7 @@ func TestStreamReadWrite(t *testing.T) {
 	// Create new stream object.
 	s := NewStream()
 
-	// Initialise some data to store.
+	// Initialize some data to store.
 	b := make([]byte, 1024)
 	ScrambleBytes(b)
 	ref := make([]byte, len(b))

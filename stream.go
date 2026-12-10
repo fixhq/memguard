@@ -57,7 +57,7 @@ type Stream struct {
 	sync.Mutex
 }
 
-// NewStream initialises a new empty Stream object.
+// NewStream initializes a new empty Stream object.
 func NewStream() *Stream {
 	return &Stream{queue: &queue{List: list.New()}}
 }

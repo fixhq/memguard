@@ -16,7 +16,7 @@ func TestNewCoffer(t *testing.T) {
 
 	// Verify that fields are not nil.
 	if s.left == nil || s.right == nil {
-		t.Error("one or more fields are not initialised")
+		t.Error("one or more fields are not initialized")
 	}
 
 	// Verify that fields are the expected sizes.

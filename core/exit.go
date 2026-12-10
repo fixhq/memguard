@@ -8,7 +8,7 @@ import (
 )
 
 /*
-Purge wipes all sensitive data and keys before reinitialising the session with a fresh encryption key and secure values. Subsequent library operations will use these fresh values and the old data is assumed to be practically unrecoverable.
+Purge wipes all sensitive data and keys before reinitializing the session with a fresh encryption key and secure values. Subsequent library operations will use these fresh values and the old data is assumed to be practically unrecoverable.
 
 The creation of new Enclave objects should wait for this function to return since subsequent Enclave objects will use the newly created key.
 

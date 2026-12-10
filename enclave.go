@@ -24,7 +24,7 @@ func NewEnclave(src []byte) *Enclave {
 		}
 		core.Panic(err)
 	}
-	return &Enclave{e}
+	return &Enclave{Enclave: e}
 }
 
 /*
