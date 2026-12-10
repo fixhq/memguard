@@ -874,9 +874,59 @@ func TestEqualTo(t *testing.T) {
 	if b.EqualTo([]byte("yellow submarine")) {
 		t.Error("comparison with destroyed should be false")
 	}
-	b = newNullBuffer()
-	if !b.EqualTo([]byte{}) {
-		t.Error("buffer should be size zero")
+}
+
+// TestEqualToWithoutData checks that a LockedBuffer holding no data equals
+// nothing, an empty argument included. Its zero bytes used to compare equal to
+// nil and to an empty slice, so a check of a destroyed key against empty input
+// passed.
+func TestEqualToWithoutData(t *testing.T) {
+	destroyed := NewBufferFromBytes([]byte("yellow submarine"))
+	destroyed.Destroy()
+
+	purged := NewBufferFromBytes([]byte("yellow submarine"))
+	Purge()
+
+	for _, buffer := range []struct {
+		b    *LockedBuffer
+		name string
+	}{
+		{name: "destroyed", b: destroyed},
+		{name: "destroyed by Purge", b: purged},
+		{name: "size zero from NewBuffer", b: NewBuffer(0)},
+		{name: "negative size from NewBuffer", b: NewBuffer(-1)},
+		{name: "empty source in NewBufferFromBytes", b: NewBufferFromBytes(nil)},
+		{name: "null buffer", b: newNullBuffer()},
+	} {
+		for _, argument := range []struct {
+			name string
+			buf  []byte
+		}{
+			{name: "nil", buf: nil},
+			{name: "empty slice", buf: []byte{}},
+			{name: "the original contents", buf: []byte("yellow submarine")},
+			{name: "a zero byte", buf: []byte{0}},
+		} {
+			t.Run(buffer.name+"/"+argument.name, func(t *testing.T) {
+				if buffer.b.Size() != 0 {
+					t.Fatalf("the buffer under test holds %d bytes, want none", buffer.b.Size())
+				}
+				if buffer.b.EqualTo(argument.buf) {
+					t.Error("EqualTo returned true for a buffer that holds no data")
+				}
+			})
+		}
+	}
+
+	// A live buffer still compares by content, and is not equal to an empty
+	// argument either.
+	live := NewBufferFromBytes([]byte("yellow submarine"))
+	defer live.Destroy()
+	if !live.EqualTo([]byte("yellow submarine")) {
+		t.Error("a live buffer is not equal to its own contents")
+	}
+	if live.EqualTo(nil) || live.EqualTo([]byte{}) {
+		t.Error("a live buffer is equal to an empty argument")
 	}
 }
 

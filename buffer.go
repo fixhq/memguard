@@ -358,13 +358,21 @@ func (b *LockedBuffer) IsMutable() bool {
 }
 
 /*
-EqualTo performs a time-constant comparison on the contents of a LockedBuffer with a given buffer. A destroyed LockedBuffer will always return false.
+EqualTo performs a time-constant comparison on the contents of a LockedBuffer with a given buffer.
+
+A LockedBuffer that holds no data always returns false, whatever it is compared with. That covers a destroyed LockedBuffer, one destroyed by Purge, and the empty one that the constructors return for a size below one. In particular it is not equal to a nil or empty argument.
 */
 func (b *LockedBuffer) EqualTo(buf []byte) bool {
 	b.RLock()
 	defer b.RUnlock()
 
-	return core.Equal(b.Bytes(), buf)
+	// A LockedBuffer with no data has nothing to match. Without this check its zero bytes would equal any empty argument, so a comparison against a destroyed key would succeed for empty input.
+	data := b.Bytes()
+	if len(data) == 0 {
+		return false
+	}
+
+	return core.Equal(data, buf)
 }
 
 /*
