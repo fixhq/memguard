@@ -435,3 +435,32 @@ func TestDestroyFrozenAndGuarded(t *testing.T) {
 		})
 	}
 }
+
+// TestInner checks that Inner returns the whole pages between the guard pages:
+// a whole number of pages, strictly larger than the data, with the data at its
+// very end so that an overrun lands on the guard page.
+func TestInner(t *testing.T) {
+	for _, size := range []int{1, 32, pageSize - 1, pageSize, pageSize + 1} {
+		b, err := NewBuffer(size)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		inner := b.Inner()
+		// The smallest whole number of pages that holds the data and at least
+		// one byte of canary in front of it.
+		want := (size/pageSize + 1) * pageSize
+		if len(inner) != want {
+			t.Errorf("size %d: inner region is %d bytes, want %d", size, len(inner), want)
+		}
+		data := b.Data()
+		if &inner[len(inner)-1] != &data[len(data)-1] {
+			t.Errorf("size %d: the data does not end where the inner region ends", size)
+		}
+
+		b.Destroy()
+		if b.Inner() != nil {
+			t.Errorf("size %d: Inner is not nil after Destroy", size)
+		}
+	}
+}

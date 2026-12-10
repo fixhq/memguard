@@ -194,8 +194,14 @@ func TestCofferConcurrent(t *testing.T) {
 			return s.Rekey()
 		},
 		func(s *Coffer) error {
-			_, err := s.View()
-			return err
+			b, err := s.View()
+			if err != nil {
+				return err
+			}
+			// Destroy the view. Leaving each one alive would lock a page per
+			// call until the process ran out of lockable memory.
+			b.Destroy()
+			return nil
 		},
 	}
 	wg := &sync.WaitGroup{}
@@ -214,9 +220,10 @@ func TestCofferConcurrent(t *testing.T) {
 		go func(t *testing.T) {
 			defer wg.Done()
 			defer func() {
+				// With the views destroyed there is no reason to run out of
+				// lockable memory, so a panic here is a failure.
 				if r := recover(); r != nil {
-					// Log panic -- it's likely just ran out of mlock space.
-					t.Logf("Recovered from panic: %s", r)
+					t.Errorf("panic in a worker: %v", r)
 				}
 			}()
 			fIndex := rand.IntN(len(funcs))

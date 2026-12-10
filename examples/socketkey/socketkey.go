@@ -35,7 +35,8 @@ SocketKey is a streaming multi-threaded client->server transfer of secure data o
 */
 func SocketKey(size int) {
 	// Create a server to listen on.
-	listener, err := net.Listen("tcp", "127.0.0.1:4128")
+	// Port 0 asks the system for a free port, so two runs cannot collide.
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		memguard.SafePanic(err)
 	}
@@ -59,11 +60,7 @@ func SocketKey(size int) {
 	// Create a client to connect to our server.
 	go func() {
 		// Connect to our server
-		addr, err := net.ResolveTCPAddr("tcp", "127.0.0.1:4128")
-		if err != nil {
-			memguard.SafePanic(err)
-		}
-		conn, err := net.DialTCP("tcp", nil, addr)
+		conn, err := net.Dial("tcp", listener.Addr().String())
 		if err != nil {
 			memguard.SafePanic(err)
 		}

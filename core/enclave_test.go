@@ -188,3 +188,18 @@ func TestEnclaveWiped(t *testing.T) {
 		t.Error("a zero-value enclave reports that it is not wiped")
 	}
 }
+
+// TestOpenNilEnclave checks that opening a nil Enclave is refused with an
+// error and does not panic.
+func TestOpenNilEnclave(t *testing.T) {
+	b, err := Open(nil)
+	if err != ErrNullEnclave {
+		t.Errorf("Open(nil) error = %v, want ErrNullEnclave", err)
+	}
+	if b != nil {
+		t.Error("Open(nil) returned a buffer")
+	}
+	if got := EnclaveSize(nil); got != 0 {
+		t.Errorf("EnclaveSize(nil) = %d, want 0", got)
+	}
+}

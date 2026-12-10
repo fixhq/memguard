@@ -2,30 +2,33 @@ package x01
 
 import (
 	"context"
-	"os"
-	"os/signal"
-	"syscall"
 	"testing"
 	"time"
 )
 
-const duration = 10 * time.Second
+// Long enough for tens of thousands of opens, short enough to run with every
+// test run.
+const duration = 2 * time.Second
 
-func TestPanicsPoC(t *testing.T) {
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-
+// TestOpenEnclaveConcurrently runs the reproduction and requires that every
+// open returned the right data, that some opens completed, and that none was
+// left blocked.
+//
+// If the kernel refuses to lock memory part-way through, memguard purges the
+// session and panics, which ends the test binary with that message. That is
+// the library's documented behavior, not a hang; the hang this example was
+// written about is tested directly by TestLockFailurePanicsInsteadOfHanging in
+// the package root.
+func TestOpenEnclaveConcurrently(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), duration)
-	go func() {
-		<-sigs
-		cancel()
-	}()
-	OpenEnclave(ctx)
-}
+	defer cancel()
 
-// This test has no assertions: it fails only if a goroutine panics while the
-// enclaves are being opened. The crash traces from the upstream issue that used
-// to be pasted below named packages and line numbers that do not exist in this
-// fork, and quoted error text that memcall no longer produces, so they were
-// removed. The hang the issue describes is fixed and has its own test,
-// TestLockFailurePanicsInsteadOfHanging in the package root.
+	opens, err := OpenEnclave(ctx)
+	if err != nil {
+		t.Fatalf("after %d opens: %v", opens, err)
+	}
+	if opens == 0 {
+		t.Fatal("no open completed")
+	}
+	t.Logf("%d opens completed in %v", opens, duration)
+}
