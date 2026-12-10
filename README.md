@@ -26,7 +26,7 @@ It is a fork of [awnumar/memguard](https://github.com/awnumar/memguard), built o
 
 Some features were inspired by [libsodium](https://github.com/jedisct1/libsodium), so credits to them.
 
-Full documentation and a complete overview of the API can be found [here](https://pkg.go.dev/github.com/fixhq/memguard). Interesting and useful code samples can be found within the [examples](examples) subpackage.
+Full documentation and a complete overview of the API can be found [here](https://pkg.go.dev/github.com/fixhq/memguard). Interesting and useful code samples can be found in the [examples](examples) directory, which is a separate Go module so that its dependencies do not become yours.
 
 ## Installation
 
